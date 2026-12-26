@@ -117,8 +117,6 @@ For each layer:
 | `note` | A few words beside the name, such as the graphics cards it is for |
 | `modules_variable` | The variable with the folder of modules, if the layer loads them itself. Otherwise the launcher loads your library before the layer runs, which works only on Windows |
 
-Layers appear often. To add one, copy an entry in [`brand.json`](../brand/brand.json) and change its name, program and arguments. If none is in the usual folders, the launcher looks for all listed programs on the disks of the player.
-
 `{game}` is the path of the game, and `{home}` the folder of the layer. The launcher downloads neither games nor layers.
 
 ## Change more than the brand

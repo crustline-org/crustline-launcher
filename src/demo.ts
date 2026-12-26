@@ -4,7 +4,7 @@
 //   ?player        somebody has played before
 //   ?theme=blue    another theme, or light
 //   ?nogame        no game is installed
-//   ?layers=off    the game needs no compatibility layer; =none: none is installed
+//   ?layers        the game needs a compatibility layer
 //   ?state=empty   no server is online
 //   ?state=offline no Hub answers
 //   ?play=CODE     starting a game fails with this problem
@@ -89,7 +89,7 @@ export function demo(options: URLSearchParams): Engine {
         is_configured: state !== "unconfigured",
         has_own_servers: false,
         asks_for_game: true,
-        uses_layers: options.get("layers") !== "off",
+        uses_layers: options.has("layers"),
       };
     },
     player: () => after(player, 0),
@@ -143,7 +143,7 @@ export function demo(options: URLSearchParams): Engine {
       onStage("running");
       await after(null, 2000);
     },
-    findGame: () => after(player.settings.game_directory ?? (options.has("nogame") ? null : "D:\\Game"), 1200),
+    findGame: () => after(player.settings.game_directory ?? (options.has("nogame") ? null : "D:\\Games\\GTA San Andreas"), 1200),
     layers: async () => {
       const found = [
         { program: "C:\\Programs\\Example\\example.exe", name: "Example Layer", note: "NVIDIA", is_ready: true },
@@ -161,7 +161,7 @@ export function demo(options: URLSearchParams): Engine {
       return layers.map((layer) => ({ ...layer, is_chosen: layer.program === chosen }));
     },
     chooseProgram: async () => "D:\\Tools\\mine.exe",
-    chooseDirectory: async () => "C:\\Game",
+    chooseDirectory: async () => "C:\\Games\\GTA San Andreas",
     openLink: async (index) => console.log(`link ${index}`),
   };
 }
