@@ -5,7 +5,7 @@ Everything that belongs to a server owner is in the folder [`brand`](../brand). 
 ## In five steps
 
 1. **Name it.** Set `name`, and set `id` to something that is only yours, such as `com.example.launcher`.
-2. **Choose the network.** Set `network` and at least one address in `hubs`. The launcher finds more Hubs by itself.
+2. **Choose the network.** Keep `network` and `hubs` to be part of ours, or set your own with at least one address in `hubs`. The launcher finds more Hubs by itself.
 3. **List your servers.** Put their ServerIDs into `servers`. `crustd id` prints the one of a node. With an empty list, the launcher shows every server of the game.
 4. **Give it your look.** Replace `logo.png` and `icon.svg`, and choose a `theme` and an accent colour.
 5. **Build the installer** with `npm run build`, as the [README](../README.md#build-it) describes.

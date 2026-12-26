@@ -50,7 +50,7 @@ npm install
 npm run build
 ```
 
-The installer is in `target/release/bundle`. Before it shows any servers, choose a network and a Hub in [`brand/brand.json`](docs/branding.md).
+The installer is in `target/release/bundle`. [`brand/brand.json`](docs/branding.md) names the network and the Hubs that it asks first.
 
 | To | Run |
 |---|---|
@@ -58,6 +58,7 @@ The installer is in `target/release/bundle`. Before it shows any servers, choose
 | Work on the interface in a browser, with invented servers | `npm run dev:page` |
 | Check the interface | `npm run check` and `npm test` |
 | Check the engine | `cargo test` |
+| See which servers the Hubs in `brand.json` list | `cargo run -p crustline-launcher-engine --example servers` |
 
 ## How it is built
 
