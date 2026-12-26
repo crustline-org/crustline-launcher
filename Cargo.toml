@@ -10,11 +10,13 @@ license = "Apache-2.0"
 repository = "https://github.com/crustline-org/crustline-launcher"
 publish = false
 
-# The player's side of Crustline. All three have to name the same revision.
+# The player's side of Crustline. All of them have to name the same revision.
+# The installer for Windows contains the service from it too.
 [workspace.dependencies]
-crustline-client = { git = "https://github.com/crustline-org/crustline-core", rev = "90cd46f5d9b8f713339575ace7167e73188ef821" }
-crustline-core = { git = "https://github.com/crustline-org/crustline-core", rev = "90cd46f5d9b8f713339575ace7167e73188ef821" }
-crustline-net = { git = "https://github.com/crustline-org/crustline-core", rev = "90cd46f5d9b8f713339575ace7167e73188ef821" }
+crustline-chip = { git = "https://github.com/crustline-org/crustline-core", rev = "f51036c5d079eb7e331b04be968a44d42388e7bf" }
+crustline-client = { git = "https://github.com/crustline-org/crustline-core", rev = "f51036c5d079eb7e331b04be968a44d42388e7bf" }
+crustline-core = { git = "https://github.com/crustline-org/crustline-core", rev = "f51036c5d079eb7e331b04be968a44d42388e7bf" }
+crustline-net = { git = "https://github.com/crustline-org/crustline-core", rev = "f51036c5d079eb7e331b04be968a44d42388e7bf" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

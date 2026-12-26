@@ -806,13 +806,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
+name = "crustline-chip"
+version = "0.0.0"
+source = "git+https://github.com/crustline-org/crustline-core?rev=f51036c5d079eb7e331b04be968a44d42388e7bf#f51036c5d079eb7e331b04be968a44d42388e7bf"
+dependencies = [
+ "anyhow",
+ "crustline-core",
+ "embed-manifest",
+ "getrandom 0.4.4",
+ "hex",
+ "sha2",
+ "tokio",
+ "windows-service",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "crustline-client"
 version = "0.0.0"
-source = "git+https://github.com/crustline-org/crustline-core?rev=90cd46f5d9b8f713339575ace7167e73188ef821#90cd46f5d9b8f713339575ace7167e73188ef821"
+source = "git+https://github.com/crustline-org/crustline-core?rev=f51036c5d079eb7e331b04be968a44d42388e7bf#f51036c5d079eb7e331b04be968a44d42388e7bf"
 dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "crustline-chip",
  "crustline-core",
  "crustline-net",
  "hex",
@@ -827,7 +845,7 @@ dependencies = [
 [[package]]
 name = "crustline-core"
 version = "0.0.0"
-source = "git+https://github.com/crustline-org/crustline-core?rev=90cd46f5d9b8f713339575ace7167e73188ef821#90cd46f5d9b8f713339575ace7167e73188ef821"
+source = "git+https://github.com/crustline-org/crustline-core?rev=f51036c5d079eb7e331b04be968a44d42388e7bf#f51036c5d079eb7e331b04be968a44d42388e7bf"
 dependencies = [
  "bip39",
  "ed25519-dalek",
@@ -857,6 +875,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "crustline-chip",
  "crustline-client",
  "crustline-core",
  "crustline-net",
@@ -873,7 +892,7 @@ dependencies = [
 [[package]]
 name = "crustline-net"
 version = "0.0.0"
-source = "git+https://github.com/crustline-org/crustline-core?rev=90cd46f5d9b8f713339575ace7167e73188ef821#90cd46f5d9b8f713339575ace7167e73188ef821"
+source = "git+https://github.com/crustline-org/crustline-core?rev=f51036c5d079eb7e331b04be968a44d42388e7bf#f51036c5d079eb7e331b04be968a44d42388e7bf"
 dependencies = [
  "anyhow",
  "axum",
@@ -1213,6 +1232,12 @@ dependencies = [
  "subtle",
  "zeroize",
 ]
+
+[[package]]
+name = "embed-manifest"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba92c8f4591bf29f89716b45e5f5f56577adbb81426e5620c6e994da7c88bb7a"
 
 [[package]]
 name = "embed-resource"
@@ -4898,6 +4923,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "widestring"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5046,6 +5077,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

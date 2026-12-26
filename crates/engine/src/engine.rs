@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result as AnyResult};
+use crustline_chip::keeper::{Keeper, Player as _, State};
 use crustline_client::catalog::Catalog;
 use crustline_client::gather::Question;
 use crustline_client::helper::{Banned, Guide, Later, Listed, Visit};
@@ -18,12 +19,11 @@ use crustline_core::compat::Setup;
 use crustline_core::phrase::Entropy;
 use crustline_core::record::{Network, SubjectId};
 use crustline_net::outgoing::resolve;
-use crustline_net::{random, system_clock};
+use crustline_net::system_clock;
 use serde::Serialize;
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::time::timeout;
-use zeroize::Zeroizing;
 
 use crate::brand::{Brand, Look, Start, parse_id};
 use crate::game::{self, file_in};
@@ -33,13 +33,19 @@ use crate::play::{self, Places, Stage};
 use crate::problem::{Code, Problem, Result};
 use crate::protection;
 use crate::servers::{self, Fit, List, sign_in_address};
+use crate::service::{self, Service, Wanted};
 use crate::settings::Settings;
+
+#[cfg(not(windows))]
+mod in_file;
 
 /// How many Hubs are asked, as in the terminal program.
 const HUBS: usize = 3;
 
 const NO_ID: &str = "this is not a ServerID";
 const PING_PATIENCE: Duration = Duration::from_secs(3);
+/// How often the launcher looks whether the window for the words is closed.
+const LOOK: Duration = Duration::from_millis(300);
 
 /// A launcher with its brand and its player. A copy is the same launcher.
 #[derive(Clone)]
@@ -63,6 +69,8 @@ pub struct Parts {
     /// The folder with the launcher, where a game can be as well.
     program: PathBuf,
     data: PathBuf,
+    /// Holds the secret of the player, on systems that have it.
+    service: Option<Arc<dyn Service>>,
     /// Held while the files of the player are in use.
     files: Mutex<()>,
     /// Where the servers of the last list are, by their ServerIDs.
@@ -74,14 +82,38 @@ pub struct Parts {
 /// What the interface shows about the player.
 #[derive(Clone, Debug, Serialize)]
 pub struct Player {
-    pub exists: bool,
+    pub state: PlayerState,
+    /// The service of this computer holds the player, and
+    /// [`Engine::open_words`] opens its window. Otherwise the launcher does.
+    pub in_service: bool,
+    /// Whether this computer has the chip that the service needs.
+    pub has_chip: bool,
     pub settings: Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayerState {
+    Missing,
+    /// This launcher holds the secret from before, and the service should.
+    Unmoved,
+    Ready,
 }
 
 impl Engine {
     /// `brand` is the folder with `brand.json`, `program` the one with the
     /// launcher, and `data` the one in which every launcher has its folder.
     pub fn open(brand: &Path, program: &Path, data: &Path) -> AnyResult<Self> {
+        Self::open_with(brand, program, data, service::of_this_system(program))
+    }
+
+    /// As [`Self::open`], with another service, for tests.
+    pub fn open_with(
+        brand: &Path,
+        program: &Path,
+        data: &Path,
+        service: Option<Arc<dyn Service>>,
+    ) -> AnyResult<Self> {
         let directory = brand;
         let brand = Brand::read(directory)?;
         let look = brand.look(directory)?;
@@ -101,6 +133,7 @@ impl Engine {
             has_setup,
             program: program.into(),
             data,
+            service,
             files: Mutex::default(),
             addresses: Mutex::default(),
             game: Mutex::default(),
@@ -113,46 +146,119 @@ impl Engine {
 
     pub async fn player(&self) -> Result<Player> {
         let _files = self.files.lock().await;
-        let mut settings = self.settings()?;
-        if settings.nickname.is_empty() && self.brand.game.start == Start::SanAndreas {
-            settings.nickname = usual_nickname().unwrap_or_default();
-        }
+        let settings = self.settings()?;
+        let service = self.service.as_ref();
         Ok(Player {
-            exists: self.profile_path().exists(),
+            state: self.player_state(),
+            in_service: service.is_some(),
+            has_chip: service.is_none_or(|service| service.has_chip()),
             settings,
         })
     }
 
-    /// Creates a player. Its [phrase](Self::phrase) should be shown next.
-    pub async fn create_player(&self) -> Result<()> {
-        self.add_player(Entropy::new(random()?), false).await
-    }
-
-    pub async fn restore_player(&self, phrase: &str) -> Result<()> {
-        let words: Vec<_> = phrase.split_whitespace().map(str::to_lowercase).collect();
-        let phrase = Zeroizing::new(words.join(" "));
-        let secret = Entropy::from_phrase(&phrase).map_err(|_| Code::WrongPhrase)?;
-        self.add_player(secret, true).await
-    }
-
-    async fn add_player(&self, secret: Entropy, phrase_saved: bool) -> Result<()> {
-        let network = self.network()?;
-        let _files = self.files.lock().await;
-        let path = self.profile_path();
-        if path.exists() {
-            return Err(Code::PlayerExists.into());
+    /// Without the service, a file is all there is to a player.
+    fn player_state(&self) -> PlayerState {
+        let exists = self.profile_path().exists();
+        let Some(service) = &self.service else {
+            return if exists {
+                PlayerState::Ready
+            } else {
+                PlayerState::Missing
+            };
+        };
+        if exists {
+            match self.profile() {
+                Ok(profile) if profile.secret().is_some() => return PlayerState::Unmoved,
+                Ok(_) => {}
+                // Playing says what is wrong. A new player would not help.
+                Err(_) => return PlayerState::Ready,
+            }
         }
-        Profile::create_protected(&path, network, secret, protection::of_this_system())?;
+        let keeper = self.brand.network.map(|network| service.keeper(network));
+        let state = keeper.map(|keeper| keeper.and_then(|keeper| keeper.look(None)));
+        match state {
+            Some(Ok(State::Player)) => PlayerState::Ready,
+            _ => PlayerState::Missing,
+        }
+    }
+
+    /// Opens the window of the service, where the player is made, moved from
+    /// this launcher or removed, and where the 24 words are. Returns when it
+    /// is closed. Fails with [`Code::NoPlayer`] if there is no player then.
+    pub async fn open_words(&self) -> Result<()> {
+        let service = self.service.clone().ok_or(Code::ServiceMissing)?;
+        let network = self.network()?;
+        let (secret, settings) = {
+            let _files = self.files.lock().await;
+            let path = self.profile_path();
+            // A damaged file must not look like no player.
+            let profile = path.exists().then(|| self.profile()).transpose()?;
+            let secret = profile.as_ref().and_then(Profile::secret);
+            let secret = secret.map(|secret| Entropy::new(*secret.as_bytes()));
+            (secret, self.settings()?)
+        };
+        // The window can be open for long, and the list works in the meantime.
+        let work = move || use_window(service.as_ref(), network, settings.language, secret);
+        let used = tokio::task::spawn_blocking(work).await;
+        let used = used.context("the window was interrupted")??;
+        let _files = self.files.lock().await;
+        self.take_from_service(&used.keeper)?;
         let mut settings = self.settings()?;
-        settings.phrase_saved = phrase_saved;
+        settings.phrase_saved = used.has_words || (settings.phrase_saved && !used.is_new);
         settings.write(&self.settings_path())?;
         Ok(())
     }
 
-    /// The recovery phrase, which is the only way to another computer.
-    pub async fn phrase(&self) -> Result<Zeroizing<String>> {
-        let _files = self.files.lock().await;
-        Ok(self.profile()?.secret().to_phrase())
+    /// Makes the file of the player fit to the service: it holds no secret, or
+    /// loses it if the service has the same.
+    fn take_from_service(&self, keeper: &Keeper) -> Result<()> {
+        if !matches!(keeper.look(None), Ok(State::Player)) {
+            return Err(Code::NoPlayer.into());
+        }
+        let mut profile = self.profile_in_service()?;
+        let Some(secret) = profile.secret() else {
+            return Ok(());
+        };
+        // The key for any server shows whether they are the same.
+        let server = SubjectId([0; 32]);
+        if keeper.key(server)? != secret.key(server)? {
+            return Err(Code::OtherPlayer.into());
+        }
+        Ok(profile.move_to(keeper)?)
+    }
+
+    /// The service can have a player that another launcher has made. Then this
+    /// one only has no file for it yet.
+    fn profile_in_service(&self) -> Result<Profile> {
+        let path = self.profile_path();
+        if path.exists() {
+            return self.profile();
+        }
+        let protection = protection::of_this_system();
+        Ok(Profile::create_in_keeper(
+            &path,
+            self.network()?,
+            protection,
+        )?)
+    }
+
+    /// The player for a sign-in.
+    fn signing_profile(&self) -> Result<Profile> {
+        let Some(service) = &self.service else {
+            return self.profile();
+        };
+        if !service.has_chip() {
+            return Err(Code::DeviceRequired.into());
+        }
+        let keeper = service.keeper(self.network()?)?;
+        let missing = |error| Problem::from_error(Code::ServiceMissing, &error);
+        let has_player = keeper.look(None).map_err(missing)? == State::Player;
+        let is_unmoved = self.player_state() == PlayerState::Unmoved;
+        match (has_player, is_unmoved) {
+            (_, true) => Err(Code::NotMoved.into()),
+            (false, false) => Err(Code::NoPlayer.into()),
+            (true, false) => self.profile_in_service(),
+        }
     }
 
     pub async fn change_settings(&self, settings: &Settings) -> Result<()> {
@@ -324,7 +430,7 @@ impl Engine {
         let settings = self.settings()?;
         let nickname = &settings.nickname;
         play::check_nickname(nickname)?;
-        let mut profile = self.profile()?;
+        let mut profile = self.signing_profile()?;
         // Whoever has no game does not have to visit the server.
         let game = self.known_game(&settings);
         let layers = self.layer_programs(&settings);
@@ -386,7 +492,7 @@ impl Engine {
         let settings = self.settings()?;
         let nickname = &settings.nickname;
         play::check_nickname(nickname)?;
-        let mut profile = self.profile()?;
+        let mut profile = self.signing_profile()?;
         let mut hubs = self.hubs()?;
         let visited = self.visit(&mut profile, &mut hubs, &id, nickname, false);
         let visited = visited.await?;
@@ -422,7 +528,11 @@ impl Engine {
     }
 
     fn settings(&self) -> Result<Settings> {
-        Ok(Settings::read(&self.settings_path())?)
+        let mut settings = Settings::read(&self.settings_path())?;
+        if settings.nickname.is_empty() && self.brand.game.start == Start::SanAndreas {
+            settings.nickname = usual_nickname().unwrap_or_default();
+        }
+        Ok(settings)
     }
 
     fn change_history(&self, change: impl FnOnce(&mut History)) -> Result<()> {
@@ -443,6 +553,49 @@ impl Engine {
     fn settings_path(&self) -> PathBuf {
         self.data.join("settings.json")
     }
+}
+
+struct Used {
+    keeper: Keeper,
+    has_words: bool,
+    /// The service had no player before, and the launcher had none either.
+    is_new: bool,
+}
+
+/// Opens the window and waits until it is closed. `secret` is the player that
+/// the launcher has held until now.
+fn use_window(
+    service: &dyn Service,
+    network: Network,
+    language: Option<String>,
+    secret: Option<Entropy>,
+) -> Result<Used> {
+    let keeper = service.keeper(network)?;
+    let before = keeper.look(None);
+    let window = service.open_window(&Wanted {
+        network,
+        language,
+        install: before.is_err(),
+        is_move: secret.is_some(),
+    })?;
+    let has_words = loop {
+        if let Some(has_words) = window.wait(LOOK)? {
+            break has_words;
+        }
+        // The window may put the service in first, and the service forgets
+        // offers when it stops. So this asks as long as the window is open.
+        if let Some(secret) = &secret
+            && matches!(keeper.look(None), Ok(State::Nothing))
+        {
+            let _ = keeper.offer(secret);
+        }
+    };
+    let is_new = secret.is_none() && !matches!(before, Ok(State::Player));
+    Ok(Used {
+        keeper,
+        has_words,
+        is_new,
+    })
 }
 
 /// The addresses from the Hubs, and otherwise those from the last visit.

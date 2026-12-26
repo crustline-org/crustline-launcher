@@ -18,6 +18,14 @@ pub enum Code {
     /// computer. The recovery phrase brings the player back.
     PlayerUnreadable,
     WrongPhrase,
+    /// This launcher still holds the player, who has to move to the service.
+    NotMoved,
+    /// The service that holds the players is not installed or does not run.
+    ServiceMissing,
+    /// The service has another player than this launcher wants to move there.
+    OtherPlayer,
+    /// The player did not let the window for the words run as an administrator.
+    Declined,
     WrongNickname,
     /// No Hub has answered.
     NoHub,
@@ -27,8 +35,7 @@ pub enum Code {
     Impostor,
     /// The server does not let the player in and says why.
     Refused,
-    /// The server lets in only computers with a chip that proves itself, which
-    /// this launcher cannot use yet.
+    /// This computer has no TPM 2.0 chip that the launcher can use.
     DeviceRequired,
     /// The game of the player does not fit the server.
     DoesNotFit,

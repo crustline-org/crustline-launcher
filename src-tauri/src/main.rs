@@ -48,16 +48,26 @@ async fn player(launcher: State<'_, Launcher>) -> Result<Player> {
     launcher.engine()?.player().await
 }
 
+#[cfg(not(windows))]
 #[tauri::command]
 async fn create_player(launcher: State<'_, Launcher>) -> Result<()> {
     launcher.engine()?.create_player().await
 }
 
+#[cfg(not(windows))]
 #[tauri::command]
 async fn restore_player(launcher: State<'_, Launcher>, phrase: String) -> Result<()> {
     launcher.engine()?.restore_player(&phrase).await
 }
 
+/// Opens the window of the Crustline service for the 24 words. On Windows, the
+/// page has no other way to a player and never sees the words.
+#[tauri::command]
+async fn open_words(launcher: State<'_, Launcher>) -> Result<()> {
+    launcher.engine()?.open_words().await
+}
+
+#[cfg(not(windows))]
 #[tauri::command]
 async fn phrase(launcher: State<'_, Launcher>) -> Result<String> {
     let phrase = launcher.engine()?.phrase().await?;
@@ -165,9 +175,13 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             look,
             player,
+            #[cfg(not(windows))]
             create_player,
+            #[cfg(not(windows))]
             restore_player,
+            #[cfg(not(windows))]
             phrase,
+            open_words,
             change_settings,
             find_game,
             layers,
