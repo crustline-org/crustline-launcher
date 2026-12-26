@@ -12,9 +12,9 @@ publish = false
 
 # The player's side of Crustline. All three have to name the same revision.
 [workspace.dependencies]
-crustline-client = { git = "https://github.com/crustline-org/crustline-core", rev = "ec5926e00ef22545c5d6be686fd4856a5437df43" }
-crustline-core = { git = "https://github.com/crustline-org/crustline-core", rev = "ec5926e00ef22545c5d6be686fd4856a5437df43" }
-crustline-net = { git = "https://github.com/crustline-org/crustline-core", rev = "ec5926e00ef22545c5d6be686fd4856a5437df43" }
+crustline-client = { git = "https://github.com/crustline-org/crustline-core", rev = "90cd46f5d9b8f713339575ace7167e73188ef821" }
+crustline-core = { git = "https://github.com/crustline-org/crustline-core", rev = "90cd46f5d9b8f713339575ace7167e73188ef821" }
+crustline-net = { git = "https://github.com/crustline-org/crustline-core", rev = "90cd46f5d9b8f713339575ace7167e73188ef821" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
