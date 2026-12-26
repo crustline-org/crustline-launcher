@@ -89,7 +89,7 @@
               "additionalProperties": false,
               "properties": {
                 "kind": { "const": "layer" },
-                "program": { "type": "string", "description": "File in the folder of the game that the player chooses." },
+                "program": { "type": "string", "description": "File by which the game is found on the disks of the player." },
                 "module": { "type": "string", "description": "Your library, beside the launcher, that is loaded into the game." },
                 "environment": { "$ref": "#/$defs/environment" },
                 "arguments": {

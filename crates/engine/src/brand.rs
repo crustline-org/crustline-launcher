@@ -135,6 +135,20 @@ impl Start {
     }
 }
 
+impl Game {
+    /// What the folder of the game contains. `None` if the owner delivers the
+    /// game together with the launcher.
+    pub fn wanted(&self) -> Option<&Path> {
+        match &self.start {
+            Start::SanAndreas => Some(Path::new("gta_sa.exe")),
+            Start::Program {
+                directory: Some(_), ..
+            } => None,
+            Start::Program { program, .. } | Start::Layer { program, .. } => Some(program),
+        }
+    }
+}
+
 fn usual_arguments() -> Vec<String> {
     vec!["run".into(), "{game}".into()]
 }
@@ -256,10 +270,7 @@ impl Brand {
             links: self.links.clone(),
             is_configured: self.network.is_some(),
             has_own_servers: !self.servers.is_empty(),
-            asks_for_game: match &self.game.start {
-                Start::SanAndreas | Start::Layer { .. } => true,
-                Start::Program { directory, .. } => directory.is_none(),
-            },
+            asks_for_game: self.game.wanted().is_some(),
             uses_layers: matches!(self.game.start, Start::Layer { .. }),
         })
     }

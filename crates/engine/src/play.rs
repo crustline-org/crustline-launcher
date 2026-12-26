@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use crustline_client::device::DeviceRequired;
 use crustline_client::helper::VARIABLE;
 use crustline_client::hubs::Hubs;
 use crustline_client::join::{Impostor, Refusal};
@@ -16,6 +17,7 @@ use serde::Serialize;
 use tokio::process::Command;
 
 use crate::brand::{Brand, Start};
+use crate::game::file_in;
 use crate::layers;
 use crate::module::start_with;
 use crate::problem::{Code, Problem, Result};
@@ -36,17 +38,17 @@ pub enum Stage {
 pub struct Places<'a> {
     /// Beside the launcher.
     pub program: &'a Path,
-    /// What the player has chosen.
+    /// The folder that was found or chosen.
     pub game: Option<&'a Path>,
     pub layer: Option<&'a Path>,
     pub added_layers: &'a [PathBuf],
 }
 
 impl<'a> Places<'a> {
-    pub fn new(program: &'a Path, settings: &'a Settings) -> Self {
+    pub fn new(program: &'a Path, settings: &'a Settings, game: Option<&'a Path>) -> Self {
         Self {
             program,
-            game: settings.game_directory.as_deref(),
+            game,
             layer: settings.layer.as_deref(),
             added_layers: &settings.added_layers,
         }
@@ -74,6 +76,8 @@ pub async fn sign_in(
         }
         let code = if error.is::<Impostor>() {
             Code::Impostor
+        } else if error.is::<DeviceRequired>() {
+            Code::DeviceRequired
         } else {
             Code::Unreachable
         };
@@ -116,7 +120,7 @@ pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
                 Some(directory) => places.program.join(directory),
                 None => places.game.ok_or(Code::GameMissing)?.to_owned(),
             };
-            let mut command = Command::new(existing(directory.join(program))?);
+            let mut command = Command::new(existing(&directory, program)?);
             command.args(arguments).current_dir(directory);
             Ok(Some(Prepared {
                 command,
@@ -136,8 +140,7 @@ pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
             if !layers::is_program(&layer.program) {
                 return Err(Problem::new(Code::LayerMissing, layer.program.display()));
             }
-            let game = places.game.ok_or(Code::GameMissing)?.join(program);
-            let game = existing(game)?;
+            let game = existing(places.game.ok_or(Code::GameMissing)?, program)?;
             let mut command = Command::new(&layer.program);
             command
                 .args(layer.arguments(arguments, &game))
@@ -145,8 +148,9 @@ pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
             if let Some(directory) = layer.program.parent() {
                 command.current_dir(directory);
             }
-            let module = module.as_ref().map(|module| places.program.join(module));
-            let mut module = module.map(existing).transpose()?;
+            let module = module.as_ref();
+            let module = module.map(|module| existing(places.program, module));
+            let mut module = module.transpose()?;
             if let Some(variable) = layer.modules_variable()
                 && let Some(directory) = module.as_deref().and_then(Path::parent)
             {
@@ -158,12 +162,9 @@ pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
     }
 }
 
-fn existing(file: PathBuf) -> Result<PathBuf> {
-    if file.is_file() {
-        Ok(file)
-    } else {
-        Err(Problem::new(Code::GameMissing, file.display()))
-    }
+fn existing(directory: &Path, file: &Path) -> Result<PathBuf> {
+    let missing = || Problem::new(Code::GameMissing, directory.join(file).display());
+    file_in(directory, file).ok_or_else(missing)
 }
 
 /// Starts San Andreas and returns as soon as it has the token.

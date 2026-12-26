@@ -75,7 +75,7 @@ Set `theme` to `dark`, `blue` or `light`. Then change single colours, for exampl
 
 | Field | Meaning |
 |---|---|
-| `directory` | Folder of the game, beside the launcher. Without it, the player chooses the folder in the settings |
+| `directory` | Folder of the game, beside the launcher. Without it, the launcher looks for the game on the disks of the player |
 | `setup` | File in the folder `brand` that [says which servers fit](https://github.com/crustline-org/crustline-core/blob/main/docs/sdk.md#say-which-games-fit). With it, players do not end up on servers where they cannot play |
 
 **A game in a compatibility layer.** Some games run only with a program that stands between them and the computer. The player installs that program and the game. The launcher finds the layer, passes it the game and loads your library.
@@ -101,7 +101,7 @@ Set `theme` to `dark`, `blue` or `light`. Then change single colours, for exampl
 
 | Field | Meaning |
 |---|---|
-| `program` | The file of the game in the folder that the player chooses |
+| `program` | The file by which the launcher finds the game on the disks of the player |
 | `module` | Your library, beside the launcher. Without it, the game has to contain the library already |
 | `environment` | Variables that your library reads |
 | `arguments` | For a layer that the player adds and you do not list. `["run", "{game}"]` if you leave it out |

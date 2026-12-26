@@ -5,6 +5,7 @@
 
 pub mod brand;
 mod engine;
+mod game;
 mod history;
 mod layers;
 mod module;

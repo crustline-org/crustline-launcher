@@ -293,6 +293,8 @@ async fn a_game_starts_in_the_layer_that_the_player_has_chosen() {
 
     assert_eq!(play().await.unwrap_err().code, Code::GameMissing);
     fs::write(world.game("title.bin"), "").unwrap();
+    let found = engine.find_game(false).await.unwrap();
+    assert_eq!(found, Some(world.game("")));
     fs::create_dir(path.join("module")).unwrap();
     fs::write(path.join("module/owner.so"), "").unwrap();
     wait_for_servers(&engine).await;

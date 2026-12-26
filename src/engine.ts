@@ -78,6 +78,8 @@ export interface Engine {
   restorePlayer(phrase: string): Promise<void>;
   phrase(): Promise<string>;
   changeSettings(settings: Settings): Promise<void>;
+  /** The folder of the game. Looks through the disks if it is not known or `again`. */
+  findGame(again: boolean): Promise<string | null>;
   layers(): Promise<Layer[]>;
   servers(): Promise<ServerList>;
   setFavourite(server: string, isFavourite: boolean): Promise<void>;
@@ -96,6 +98,7 @@ const real: Engine = {
   restorePlayer: (phrase) => invoke("restore_player", { phrase }),
   phrase: () => invoke("phrase"),
   changeSettings: (settings) => invoke("change_settings", { settings }),
+  findGame: (again) => invoke("find_game", { again }),
   layers: () => invoke("layers"),
   servers: () => invoke("servers"),
   setFavourite: (server, isFavourite) => invoke("set_favourite", { server, isFavourite }),

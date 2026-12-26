@@ -69,6 +69,12 @@ async fn change_settings(launcher: State<'_, Launcher>, settings: Settings) -> R
     launcher.engine()?.change_settings(&settings).await
 }
 
+/// Looks for the game on the disks of this computer.
+#[tauri::command]
+async fn find_game(launcher: State<'_, Launcher>, again: bool) -> Result<Option<PathBuf>> {
+    launcher.engine()?.find_game(again).await
+}
+
 #[tauri::command]
 async fn layers(launcher: State<'_, Launcher>) -> Result<Vec<Layer>> {
     launcher.engine()?.layers().await
@@ -163,6 +169,7 @@ fn main() {
             restore_player,
             phrase,
             change_settings,
+            find_game,
             layers,
             servers,
             set_favourite,

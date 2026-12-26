@@ -9,12 +9,25 @@
 Use it as it is, put your name and colours on it, or take only the parts you like. No service of ours stands between you and your players.
 
 > [!IMPORTANT]
-> **There is no release yet.** The launcher finds servers, signs in and starts games in our automatic checks. Nobody has played San Andreas through it yet. See [what is missing](#what-is-missing).
+> **This is an early version.** The launcher finds servers, signs in and starts games in our automatic checks. Nobody has played San Andreas through it yet. See [what is missing](#what-is-missing).
+
+## Install it
+
+Download it from the [releases](https://github.com/crustline-org/crustline-launcher/releases):
+
+| System | File |
+|---|---|
+| Windows 10 and 11 | `…_x64-setup.exe`. It needs no administrator. Windows warns about an unknown publisher, because the file is not signed yet |
+| Debian 12, Ubuntu 22.04 and newer | `…_amd64.deb` |
+| Other Linux systems | `…_amd64.AppImage`. Make it executable and open it |
+
+**The game is yours.** The launcher contains no game and downloads none. It looks for the one you have installed on your disks, and you can also choose the folder. On Linux, San Andreas needs [Wine](https://www.winehq.org).
 
 ## What players get
 
 - **No account.** The launcher creates a key on the computer. Every server recognizes the player by it, and no two servers see the same one.
 - **24 words instead of "forgot password".** They bring the player to another computer.
+- **The game is found by itself**, wherever it is on the computer.
 - **A list that nobody can switch off.** It comes from several independent Hubs. Servers that the player knows work even if all Hubs are gone.
 - **Favourites, recent servers and bans** at hand, and filters by language, mode and compatibility.
 - **Clear answers.** A ban shows its reason. A server that needs another version of the game says so before the start.
@@ -61,15 +74,15 @@ flowchart LR
 
 - **The engine does the work**, and the window only shows it. The rules of the network come from the same library as the terminal program, so there is only one place to check them.
 - **The key stays in the engine.** On Windows it is encrypted for the account of the player. The game gets a token or a proof for one server, never the key. The window sees the recovery phrase only while it is shown.
-- **The window loads nothing from the internet.** It can call fourteen commands of the engine, and move and close itself. Pictures of servers are drawn from their ids.
+- **The window loads nothing from the internet.** It can call fifteen commands of the engine, and move and close itself. Pictures of servers are drawn from their ids.
 - **What servers say about themselves is text**, never HTML, and characters that could disturb the list are removed.
 
 ## What is missing
 
-- **A release**, signed and with updates.
+- **Signed files and updates.** For now, install a new version over the old one.
 - **A start of the real San Andreas** through this launcher.
 - **Encryption of the key on Linux.** There, only the permissions of the file protect it.
-- **The device check**, with which a server will be able to recognize a banned computer. It is being built in crustline-core.
+- **The device check.** The launcher cannot prove the chip of the computer yet, so servers that ask for it do not let players in.
 - **Pictures and descriptions of servers.** The network does not carry them yet.
 - **A start through a real compatibility layer.** The checks use a small program in its place.
 

@@ -64,6 +64,8 @@ class Launcher {
   private wishes = { ...NO_WISHES };
   private selected: string | null = null;
   private layers: Layer[] = [];
+  /** The folder of the game, `null` without one, `undefined` while it is looked for. */
+  private game: string | null | undefined;
   private isLoading = false;
   private readonly pings = new Map<string, number | null>();
   private readonly rowsById = new Map<string, { row: HTMLElement; ping: HTMLElement }>();
@@ -91,6 +93,7 @@ class Launcher {
       return;
     }
     void this.refresh();
+    void this.findGame();
     setInterval(() => {
       if (!document.hidden) void this.refresh();
     }, REFRESH_MS);
@@ -109,6 +112,13 @@ class Launcher {
     if (this.look.uses_layers) this.layers = await this.engine.layers();
     this.setLanguage();
     this.draw();
+    await this.findGame();
+  }
+
+  private async findGame() {
+    if (!this.look.asks_for_game) return;
+    this.game = await this.engine.findGame(false).catch(() => null);
+    this.drawCard();
   }
 
   private draw() {
@@ -407,8 +417,15 @@ class Launcher {
     const layerLine = layer?.is_ready
       ? check("good", t("layer.found"), layer.name)
       : check("bad", t("layer.missing"), t("layer.missing_text"));
+    const gameLine =
+      this.game === undefined
+        ? check("open", t("game.searching"), "")
+        : this.game === null
+          ? check("bad", t("game.missing"), t("game.missing_text"))
+          : check("good", t("game.found"), this.game);
     const ban = server.ban;
     return [
+      ...(this.look.asks_for_game ? [gameLine] : []),
       lines[server.fit](),
       ...(this.look.uses_layers ? [layerLine] : []),
       ban

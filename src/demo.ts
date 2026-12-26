@@ -3,6 +3,7 @@
 //
 //   ?player        somebody has played before
 //   ?theme=blue    another theme, or light
+//   ?nogame        no game is installed
 //   ?layers        the game needs a compatibility layer
 //   ?state=empty   no server is online
 //   ?state=offline no Hub answers
@@ -142,6 +143,7 @@ export function demo(options: URLSearchParams): Engine {
       onStage("running");
       await after(null, 2000);
     },
+    findGame: () => after(player.settings.game_directory ?? (options.has("nogame") ? null : "D:\\Games\\GTA San Andreas"), 1200),
     layers: async () => {
       const found = [
         { program: "C:\\Programs\\Example\\example.exe", name: "Example Layer", note: "NVIDIA", is_ready: true },

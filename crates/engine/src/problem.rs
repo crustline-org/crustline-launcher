@@ -27,6 +27,9 @@ pub enum Code {
     Impostor,
     /// The server does not let the player in and says why.
     Refused,
+    /// The server lets in only computers with a chip that proves itself, which
+    /// this launcher cannot use yet.
+    DeviceRequired,
     /// The game of the player does not fit the server.
     DoesNotFit,
     /// It is not known whether it fits. The player can try it anyway.

@@ -15,7 +15,8 @@ export function problemView(problem: Problem): HTMLElement {
     isExplained && el("p", { class: "quote" }, problem.detail),
     !isExplained &&
       problem.detail !== "" &&
-      el("details", {}, el("summary", {}, t("problem.detail")), el("p", {}, problem.detail)),
+      // Why a game did not start is often something the player can change.
+      el("details", { open: problem.code === "game_failed" }, el("summary", {}, t("problem.detail")), el("p", {}, problem.detail)),
   );
 }
 
@@ -188,7 +189,18 @@ export async function showSettings(engine: Engine, look: Look, player: Player): 
       ...Object.entries(LANGUAGES).map(([code, texts]) => el("option", { value: code }, texts.language)),
     );
     language.value = settings.language ?? "";
-    const directory = el("output", {}, settings.game_directory ?? t("settings.game_unknown"));
+    const directory = el("output", {}, settings.game_directory ?? "");
+    const find = async (again: boolean) => {
+      directory.textContent = t("game.searching");
+      const found = await engine.findGame(again).catch(() => null);
+      // The player may have chosen a folder in the meantime.
+      directory.textContent = settings.game_directory ?? found ?? t("game.missing");
+    };
+    if (look.asks_for_game && settings.game_directory === null) void find(false);
+    const findAgain = () => {
+      settings.game_directory = null;
+      void find(true);
+    };
     const choose = async () => {
       const chosen = await engine.chooseDirectory();
       if (chosen === null) return;
@@ -232,6 +244,7 @@ export async function showSettings(engine: Engine, look: Look, player: Player): 
             "div",
             { class: "row" },
             directory,
+            el("button", { type: "button", onclick: findAgain }, t("settings.find")),
             el("button", { type: "button", onclick: choose }, t("settings.choose")),
           ),
         ),

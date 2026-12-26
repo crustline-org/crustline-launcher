@@ -8,7 +8,7 @@ use crustline_client::gather::Question;
 use crustline_client::hub_list::HubList;
 use crustline_client::hubs::{Found, HubChoice, Hubs};
 use crustline_client::launch::read_setup;
-use crustline_client::play::usual_nickname;
+use crustline_client::play::{usual_directory, usual_nickname};
 use crustline_client::profile::Profile;
 use crustline_core::compat::Setup;
 use crustline_core::phrase::Entropy;
@@ -22,6 +22,7 @@ use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 use crate::brand::{Brand, Look, Start, parse_id};
+use crate::game::{self, file_in};
 use crate::history::History;
 use crate::layers::{self, Shown};
 use crate::play::{self, Places, Stage};
@@ -146,6 +147,43 @@ impl Engine {
         Ok(())
     }
 
+    /// The folder of the game that the player has installed. It is searched
+    /// for if it is not known yet or `again`, which can take some seconds.
+    pub async fn find_game(&self, again: bool) -> Result<Option<PathBuf>> {
+        let Some(wanted) = self.brand.game.wanted() else {
+            return Ok(None);
+        };
+        let known = {
+            let _files = self.files.lock().await;
+            self.known_game(&self.settings()?)
+        };
+        if known.is_some() && !again {
+            return Ok(known);
+        }
+        let wanted = wanted.to_owned();
+        let is_san_andreas = self.brand.game.start == Start::SanAndreas;
+        let search = move || {
+            let usual = is_san_andreas.then(usual_directory).flatten();
+            let usual = usual.filter(|folder| file_in(folder, &wanted).is_some());
+            usual.or_else(|| game::search(&wanted))
+        };
+        let found = tokio::task::spawn_blocking(search).await;
+        let found = found.context("the search was interrupted")?;
+        let _files = self.files.lock().await;
+        self.change_history(|history| history.game.clone_from(&found))?;
+        Ok(found)
+    }
+
+    /// What the player has chosen or else what was found, if the game is still
+    /// there.
+    fn known_game(&self, settings: &Settings) -> Option<PathBuf> {
+        let wanted = self.brand.game.wanted()?;
+        let is_there = |folder: &PathBuf| file_in(folder, wanted).is_some();
+        let chosen = settings.game_directory.clone().filter(is_there);
+        let found = || History::read(&self.history_path()).game;
+        chosen.or_else(|| found().filter(is_there))
+    }
+
     /// The compatibility layers on this computer. Empty if the game needs none.
     pub async fn layers(&self) -> Result<Vec<Shown>> {
         let Start::Layer {
@@ -156,7 +194,8 @@ impl Engine {
         };
         let _files = self.files.lock().await;
         let settings = self.settings()?;
-        let places = Places::new(&self.program, &settings);
+        let game = self.known_game(&settings);
+        let places = Places::new(&self.program, &settings, game.as_deref());
         let layers = layers::list(presets, &places.layers(), &settings.added_layers);
         let chosen = layers::chosen(&layers, places.layer);
         let is_chosen = |layer| chosen.is_some_and(|chosen| chosen == layer);
@@ -240,7 +279,8 @@ impl Engine {
         play::check_nickname(nickname)?;
         let mut profile = self.profile()?;
         // Whoever has no game does not have to visit the server.
-        let places = Places::new(&self.program, &settings);
+        let game = self.known_game(&settings);
+        let places = Places::new(&self.program, &settings, game.as_deref());
         let prepared = play::prepare(&self.brand, &places)?;
         on_stage(Stage::SigningIn);
         let mut hubs = self.hubs()?;
@@ -265,8 +305,7 @@ impl Engine {
                 play::run(prepared, &profile, &hubs, server, nickname, on_stage).await
             }
             None => {
-                let game = settings.game_directory.as_deref();
-                play::start_san_andreas(&visited, &hubs, game).await?;
+                play::start_san_andreas(&visited, &hubs, game.as_deref()).await?;
                 hubs.remember(visited.joined.hubs).await;
                 Ok(())
             }
