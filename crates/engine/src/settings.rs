@@ -1,0 +1,37 @@
+//! What the player has chosen. Contains no secret.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use crustline_net::private_file;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub nickname: String,
+    /// Such as `en`. Without it, the interface follows the system.
+    pub language: Option<String>,
+    /// Where the game is, if the launcher does not come with it.
+    pub game_directory: Option<PathBuf>,
+    /// The player says that the recovery phrase is written down.
+    pub phrase_saved: bool,
+}
+
+impl Settings {
+    /// Without a file, or with one that makes no sense, the player simply
+    /// chooses again.
+    pub fn read(path: &Path) -> Result<Self> {
+        match fs::read(path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
+        }
+    }
+
+    pub fn write(&self, path: &Path) -> Result<()> {
+        private_file::write(path, &serde_json::to_vec_pretty(self)?)
+    }
+}

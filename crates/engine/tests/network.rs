@@ -1,0 +1,246 @@
+//! The launcher in a network of real programs: a Hub, a node and a game.
+//!
+//! `CRUSTLINE_PROGRAMS` names the folder with `crustline-hub` and `crustd`,
+//! built from the revision of crustline-core that Cargo.toml names. The game is
+//! a shell script, so these tests need Linux and curl.
+#![cfg(target_os = "linux")]
+
+use std::cell::RefCell;
+use std::fs;
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crustline_launcher_engine::{Code, Engine, Fit, List, Settings, Stage};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const NETWORK: &str = "0011223344556677";
+const GAME: &str = "org.example.game";
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// A folder of its own for each program, which ends with the test.
+struct Machine {
+    directory: TempDir,
+    process: Option<Child>,
+}
+
+impl Machine {
+    fn new() -> Self {
+        Self {
+            directory: tempfile::tempdir().unwrap(),
+            process: None,
+        }
+    }
+
+    fn command(&self, program: &str, arguments: &[&str]) -> Command {
+        let programs = std::env::var_os("CRUSTLINE_PROGRAMS")
+            .expect("CRUSTLINE_PROGRAMS names the folder with crustline-hub and crustd");
+        let mut command = Command::new(Path::new(&programs).join(program));
+        command
+            .args(arguments)
+            .current_dir(self.directory.path())
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn run(&self, program: &str, arguments: &[&str]) -> String {
+        let output = self.command(program, arguments).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{program} {arguments:?}: {output:?}"
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn start(&mut self, program: &str, arguments: &[&str]) {
+        let mut command = self.command(program, arguments);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        self.process = Some(command.spawn().unwrap());
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut process) = self.process.take() {
+            process.kill().unwrap();
+            process.wait().unwrap();
+        }
+    }
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn free_port() -> u16 {
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    probe.local_addr().unwrap().port()
+}
+
+fn id_in(text: &str) -> String {
+    let mut words = text.split(|c: char| !c.is_ascii_alphanumeric());
+    words.find(|word| word.len() == 64).unwrap().into()
+}
+
+struct World {
+    hub: Machine,
+    node: Machine,
+    server: String,
+    launcher: TempDir,
+}
+
+impl World {
+    /// A Hub with one server, and a folder with a launcher and its game.
+    fn start(script: &str) -> Self {
+        let mut hub = Machine::new();
+        let hub_id = id_in(&hub.run("crustline-hub", &["init", "--network", NETWORK]));
+        let address = format!("127.0.0.1:{}", free_port());
+        hub.start("crustline-hub", &["--listen", &address]);
+        let hub_address = format!("https://{address}#{hub_id}");
+
+        let mut node = Machine::new();
+        node.run("crustd", &["init", "--network", NETWORK]);
+        let server = id_in(&node.run("crustd", &["id"]));
+        let listen = format!("127.0.0.1:{}", free_port());
+        #[rustfmt::skip]
+        node.start("crustd", &[
+            "run", "--hub", &hub_address, "--name", "Driftline \u{202e}Roleplay", "--game", GAME,
+            "--address", "127.0.0.1:27015", "--listen", &listen,
+        ]);
+
+        let launcher = tempfile::tempdir().unwrap();
+        let game = launcher.path().join("game");
+        fs::create_dir(&game).unwrap();
+        let program = game.join("start.sh");
+        fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        let world = Self {
+            hub,
+            node,
+            server,
+            launcher,
+        };
+        world.brand(&json!({
+            "name": "Example", "id": "com.example.launcher",
+            "network": NETWORK, "hubs": [hub_address], "allow_networks": ["127.0.0.0/8"],
+            "game": { "id": GAME, "start": {
+                "kind": "program", "program": "start.sh", "arguments": ["one", "two"],
+                "directory": "game",
+            } },
+        }));
+        world
+    }
+
+    fn brand(&self, brand: &Value) {
+        let directory = self.launcher.path().join("brand");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("brand.json"), brand.to_string()).unwrap();
+    }
+
+    fn engine(&self) -> Engine {
+        let path = self.launcher.path();
+        Engine::open(&path.join("brand"), path, &path.join("data")).unwrap()
+    }
+
+    fn game(&self, file: &str) -> PathBuf {
+        self.launcher.path().join("game").join(file)
+    }
+}
+
+async fn choose_nickname(engine: &Engine) {
+    let settings = Settings {
+        nickname: "Alex_Rivers".into(),
+        ..Settings::default()
+    };
+    engine.change_settings(&settings).await.unwrap();
+}
+
+async fn wait_for_servers(engine: &Engine) -> List {
+    let start = Instant::now();
+    loop {
+        let list = engine.servers().await.unwrap();
+        if !list.servers.is_empty() {
+            return list;
+        }
+        assert!(start.elapsed() < PATIENCE, "{:?}", list.problem);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs CRUSTLINE_PROGRAMS"]
+async fn a_new_player_finds_a_server_and_plays_there_later_without_a_hub() {
+    let script = r#"
+        pwd > folder; echo "$@" > arguments
+        address=${CRUSTLINE_SESSION%%/*}; secret=${CRUSTLINE_SESSION#*/}
+        curl --silent --fail -H "Authorization: Bearer $secret" "http://$address/game/v1/info" > about
+    "#;
+    let mut world = World::start(script);
+    let engine = world.engine();
+    let list = wait_for_servers(&engine).await;
+    let [server] = list.servers.as_slice() else {
+        panic!("{list:?}");
+    };
+    assert_eq!(server.id, world.server);
+    assert_eq!(server.name, "Driftline Roleplay");
+    assert_eq!((server.hubs, list.asked), (1, 1));
+    assert_eq!((server.is_saved, server.fit), (false, Fit::Unknown));
+
+    let without_player = engine.play(&world.server, false, |_| {}).await;
+    assert_eq!(without_player.unwrap_err().code, Code::WrongNickname);
+    choose_nickname(&engine).await;
+    let without_player = engine.play(&world.server, false, |_| {}).await;
+    assert_eq!(without_player.unwrap_err().code, Code::NoPlayer);
+
+    engine.create_player().await.unwrap();
+    let stages = RefCell::new(Vec::new());
+    let played = engine.play(&world.server, false, |stage| {
+        stages.borrow_mut().push(stage)
+    });
+    played.await.unwrap();
+    assert_eq!(
+        stages.into_inner(),
+        [Stage::SigningIn, Stage::Starting, Stage::Running]
+    );
+    assert_eq!(
+        fs::read_to_string(world.game("arguments")).unwrap(),
+        "one two\n"
+    );
+    let folder = fs::read_to_string(world.game("folder")).unwrap();
+    assert_eq!(Path::new(folder.trim()), world.game(""));
+    let about: Value = serde_json::from_slice(&fs::read(world.game("about")).unwrap()).unwrap();
+    assert_eq!(about["nickname"], "Alex_Rivers");
+    assert_eq!(about["server_id"], world.server);
+
+    world.hub.stop();
+    let list = engine.servers().await.unwrap();
+    assert_eq!(list.problem.unwrap().code, Code::NoHub);
+    assert_eq!(list.servers.len(), 1);
+    assert_eq!(
+        (list.servers[0].is_saved, list.servers[0].players),
+        (true, None)
+    );
+    engine.play(&world.server, false, |_| {}).await.unwrap();
+
+    world.node.stop();
+    let error = engine.play(&world.server, false, |_| {}).await.unwrap_err();
+    assert_eq!(error.code, Code::Unreachable);
+}
+
+#[tokio::test]
+#[ignore = "needs CRUSTLINE_PROGRAMS"]
+async fn problems_with_the_game_are_told_apart() {
+    let world = World::start("exit 3");
+    let engine = world.engine();
+    wait_for_servers(&engine).await;
+    choose_nickname(&engine).await;
+    engine.create_player().await.unwrap();
+    let error = engine.play(&world.server, false, |_| {}).await.unwrap_err();
+    assert_eq!(error.code, Code::GameFailed);
+    fs::remove_file(world.game("start.sh")).unwrap();
+    let error = engine.play(&world.server, false, |_| {}).await.unwrap_err();
+    assert_eq!(error.code, Code::GameMissing);
+}

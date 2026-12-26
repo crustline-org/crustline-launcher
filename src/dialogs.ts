@@ -1,0 +1,270 @@
+import { el } from "./dom";
+import type { Engine, Look, Player, Problem } from "./engine";
+import { toProblem } from "./engine";
+import { chooseLanguage, describe, LANGUAGES, t } from "./texts";
+
+/** Problems whose detail is meant for the player and not only for experts. */
+const EXPLAINED = new Set(["refused", "does_not_fit"]);
+
+export function problemView(problem: Problem): HTMLElement {
+  const isExplained = EXPLAINED.has(problem.code);
+  return el(
+    "div",
+    { class: "problem", role: "alert" },
+    el("p", {}, describe(problem.code)),
+    isExplained && el("p", { class: "quote" }, problem.detail),
+    !isExplained &&
+      problem.detail !== "" &&
+      el("details", {}, el("summary", {}, t("problem.detail")), el("p", {}, problem.detail)),
+  );
+}
+
+/** A modal window. `close` removes it. */
+export function openDialog(title: string, canCancel: boolean, onCancel = () => {}) {
+  const body = el("div", { class: "dialog-body" });
+  const heading = el("h2", { id: "dialog-title" }, title);
+  const dialog = el("dialog", { "aria-labelledby": "dialog-title" }, heading, body);
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    if (canCancel) {
+      close();
+      onCancel();
+    }
+  });
+  const close = () => {
+    dialog.close();
+    dialog.remove();
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  return { body, heading, close };
+}
+
+/** Runs an action of a form once at a time and shows what went wrong. */
+function submit(form: HTMLFormElement, action: () => Promise<void>) {
+  const place = el("div", { class: "form-problem" });
+  form.querySelector(".actions")!.before(place);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (form.inert) return;
+    form.inert = true;
+    place.replaceChildren();
+    try {
+      await action();
+    } catch (error) {
+      place.replaceChildren(problemView(toProblem(error)));
+    } finally {
+      form.inert = false;
+    }
+  });
+}
+
+function nicknameField(value: string): HTMLInputElement {
+  return el("input", { value, maxlength: 24, required: true, autocomplete: "off", spellcheck: "false" });
+}
+
+/** Leads a new player to a key. Resolves when there is one. */
+export function welcome(engine: Engine, player: Player): Promise<void> {
+  return new Promise((resolve) => {
+    const { body, heading, close } = openDialog(t("welcome.title"), false);
+    const nickname = nicknameField(player.settings.nickname);
+
+    const saveNickname = () =>
+      engine.changeSettings({ ...player.settings, nickname: nickname.value.trim() });
+
+    const start = () => {
+      heading.textContent = t("welcome.title");
+      const form = el(
+        "form",
+        {},
+        el("p", {}, t("welcome.text")),
+        el("label", {}, t("welcome.nickname"), nickname),
+        el(
+          "div",
+          { class: "actions" },
+          el("button", { type: "button", class: "quiet", onclick: restore }, t("welcome.restore")),
+          el("button", { class: "primary" }, t("welcome.create")),
+        ),
+      );
+      submit(form, async () => {
+        await saveNickname();
+        await engine.createPlayer();
+        close();
+        await showPhrase(engine);
+        resolve();
+      });
+      body.replaceChildren(form);
+      nickname.focus();
+    };
+
+    const restore = () => {
+      heading.textContent = t("restore.title");
+      const words = el("textarea", {
+        rows: 4,
+        required: true,
+        autocomplete: "off",
+        spellcheck: "false",
+        "aria-label": t("restore.text"),
+      });
+      const form = el(
+        "form",
+        {},
+        el("p", {}, t("restore.text")),
+        words,
+        el("label", {}, t("welcome.nickname"), nickname),
+        el(
+          "div",
+          { class: "actions" },
+          el("button", { type: "button", class: "quiet", onclick: start }, t("back")),
+          el("button", { class: "primary" }, t("restore.action")),
+        ),
+      );
+      submit(form, async () => {
+        await saveNickname();
+        await engine.restorePlayer(words.value);
+        close();
+        resolve();
+      });
+      body.replaceChildren(form);
+      words.focus();
+    };
+
+    start();
+  });
+}
+
+/** Shows the recovery phrase and asks whether it is written down. */
+export async function showPhrase(engine: Engine): Promise<void> {
+  const [phrase, player] = await Promise.all([engine.phrase(), engine.player()]);
+  return new Promise((resolve) => {
+    const finish = () => {
+      close();
+      resolve();
+    };
+    const { body, close } = openDialog(t("phrase.title"), true, resolve);
+    const saved = el("input", { type: "checkbox", checked: player.settings.phrase_saved });
+    const form = el(
+      "form",
+      {},
+      el("p", {}, t("phrase.text")),
+      el("ol", { class: "phrase" }, ...phrase.split(" ").map((word) => el("li", {}, word))),
+      el("p", { class: "warning" }, t("phrase.warning")),
+      el("label", { class: "check" }, saved, t("phrase.saved")),
+      el("div", { class: "actions" }, el("button", { class: "primary" }, t("continue"))),
+    );
+    submit(form, async () => {
+      await engine.changeSettings({ ...player.settings, phrase_saved: saved.checked });
+      finish();
+    });
+    body.replaceChildren(form);
+  });
+}
+
+/** Resolves with true if something was changed. */
+export function showSettings(engine: Engine, look: Look, player: Player): Promise<boolean> {
+  return new Promise((resolve) => {
+    const { body, close } = openDialog(t("settings"), true, () => resolve(false));
+    const finish = (isChanged: boolean) => {
+      close();
+      resolve(isChanged);
+    };
+    const settings = { ...player.settings };
+    const nickname = nicknameField(settings.nickname);
+    const language = el(
+      "select",
+      {},
+      el("option", { value: "" }, t("settings.language_system")),
+      ...Object.entries(LANGUAGES).map(([code, texts]) => el("option", { value: code }, texts.language)),
+    );
+    language.value = settings.language ?? "";
+    const directory = el("output", {}, settings.game_directory ?? t("settings.game_unknown"));
+    const choose = async () => {
+      const chosen = await engine.chooseDirectory();
+      if (chosen === null) return;
+      settings.game_directory = chosen;
+      directory.textContent = chosen;
+    };
+    const form = el(
+      "form",
+      {},
+      el("label", {}, t("settings.nickname"), nickname),
+      el("label", {}, t("settings.language"), language),
+      look.asks_for_game &&
+        el(
+          "div",
+          { class: "field" },
+          t("settings.game"),
+          el(
+            "div",
+            { class: "row" },
+            directory,
+            el("button", { type: "button", onclick: choose }, t("settings.choose")),
+          ),
+        ),
+      player.exists &&
+        el(
+          "div",
+          { class: "field" },
+          t("settings.key"),
+          el(
+            "div",
+            { class: "row" },
+            el("button", { type: "button", onclick: () => void showPhrase(engine) }, t("phrase.show")),
+          ),
+        ),
+      el(
+        "div",
+        { class: "actions" },
+        el("button", { type: "button", class: "quiet", onclick: () => finish(false) }, t("cancel")),
+        el("button", { class: "primary" }, t("save")),
+      ),
+    );
+    submit(form, async () => {
+      // The phrase may have been confirmed while this window was open.
+      const { phrase_saved } = (await engine.player()).settings;
+      await engine.changeSettings({
+        ...settings,
+        phrase_saved,
+        nickname: nickname.value.trim(),
+        language: language.value || null,
+      });
+      chooseLanguage(language.value || null, navigator.languages);
+      finish(true);
+    });
+    body.replaceChildren(form);
+  });
+}
+
+/** Signs in and starts the game. */
+export function playDialog(engine: Engine, server: { id: string; name: string }, onPlayed: () => void) {
+  const { body, close } = openDialog(server.name, false);
+  const button = (text: string, isPrimary: boolean, onclick: () => void) =>
+    el("button", { type: "button", class: isPrimary ? "primary" : "quiet", onclick }, text);
+
+  const attempt = async (acceptUnknown: boolean) => {
+    const status = el("p", { class: "stage", role: "status" }, t("stage.signing_in"));
+    body.replaceChildren(status);
+    try {
+      await engine.play(server.id, acceptUnknown, (stage) => {
+        status.textContent = t(`stage.${stage}`);
+        status.classList.toggle("running", stage === "running");
+      });
+      close();
+    } catch (error) {
+      const problem = toProblem(error);
+      const isQuestion = problem.code === "unknown_fit";
+      const isFinal = problem.code === "refused" || problem.code === "does_not_fit";
+      body.replaceChildren(
+        problemView(problem),
+        el(
+          "div",
+          { class: "actions" },
+          button(isQuestion ? t("cancel") : t("close"), isFinal, close),
+          !isFinal && button(t(isQuestion ? "try_anyway" : "again"), true, () => void attempt(isQuestion)),
+        ),
+      );
+    }
+    onPlayed();
+  };
+  void attempt(false);
+}

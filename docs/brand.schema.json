@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Brand of a Crustline launcher",
+  "type": "object",
+  "required": ["name", "id", "game"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string", "minLength": 1, "description": "Name of the launcher, as players see it." },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9.-]{1,62}[A-Za-z0-9-]$",
+      "description": "Names the folder with the player's key. Never change it after the first release."
+    },
+    "tagline": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Line above the servers, by language, such as en."
+    },
+    "logo": { "type": ["string", "null"], "description": "SVG, PNG, JPEG or WebP file in this folder." },
+    "background": { "type": ["string", "null"], "description": "Picture behind the servers." },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(background|surface|line|text|muted|accent|on-accent|warning)$": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["label", "url"],
+        "additionalProperties": false,
+        "properties": {
+          "label": { "type": "string" },
+          "url": { "type": "string", "pattern": "^https://" }
+        }
+      }
+    },
+    "network": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-fA-F]{16}$",
+      "description": "Identifier of the Crustline network."
+    },
+    "hubs": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^https://" },
+      "description": "Hubs to ask first, with their HubIDs: https://192.0.2.1:8443#HUBID"
+    },
+    "servers": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+      "description": "ServerIDs. Shows only these, in this order. Empty shows all servers of the game."
+    },
+    "game": {
+      "type": "object",
+      "required": ["id", "start"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "description": "As the servers announce it, such as mp.open." },
+        "start": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["kind"],
+              "additionalProperties": false,
+              "properties": { "kind": { "const": "san-andreas" } }
+            },
+            {
+              "type": "object",
+              "required": ["kind", "program"],
+              "additionalProperties": false,
+              "properties": {
+                "kind": { "const": "program" },
+                "program": { "type": "string", "description": "In the folder of the game." },
+                "arguments": { "type": "array", "items": { "type": "string" } },
+                "directory": { "type": "string", "description": "Folder of the game, beside the launcher." },
+                "setup": { "type": "string", "description": "File in this folder that says which servers fit." }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow_networks": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Only for tests: local networks in which servers may be, such as 192.168.1.0/24."
+    }
+  }
+}

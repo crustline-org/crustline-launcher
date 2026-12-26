@@ -1,0 +1,251 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result as AnyResult};
+use crustline_client::catalog::Catalog;
+use crustline_client::gather::Question;
+use crustline_client::hub_list::HubList;
+use crustline_client::hubs::{Found, HubChoice, Hubs};
+use crustline_client::launch::read_setup;
+use crustline_client::play::usual_nickname;
+use crustline_client::profile::Profile;
+use crustline_core::compat::Setup;
+use crustline_core::phrase::Entropy;
+use crustline_core::record::Network;
+use crustline_net::random;
+use serde::Serialize;
+use tokio::sync::Mutex;
+use zeroize::Zeroizing;
+
+use crate::brand::{Brand, Look, Start, parse_id};
+use crate::play::{self, Places, Stage};
+use crate::problem::{Code, Problem, Result};
+use crate::protection;
+use crate::servers::{self, List};
+use crate::settings::Settings;
+
+/// How many Hubs are asked, as in the terminal program.
+const HUBS: usize = 3;
+
+/// A launcher with its brand and its player.
+pub struct Engine {
+    brand: Brand,
+    look: Look,
+    setup: Setup,
+    /// The brand says what the game is like, so that a server whose needs are
+    /// not known is worth a question to the player.
+    has_setup: bool,
+    /// The folder with the launcher, where a game can be as well.
+    program: PathBuf,
+    data: PathBuf,
+    /// Held while the files of the player are in use.
+    files: Mutex<()>,
+    /// Held while a game is started or runs.
+    game: Mutex<()>,
+}
+
+/// What the interface shows about the player.
+#[derive(Clone, Debug, Serialize)]
+pub struct Player {
+    pub exists: bool,
+    pub settings: Settings,
+}
+
+impl Engine {
+    /// `brand` is the folder with `brand.json`, `program` the one with the
+    /// launcher, and `data` the one in which every launcher has its folder.
+    pub fn open(brand: &Path, program: &Path, data: &Path) -> AnyResult<Self> {
+        let directory = brand;
+        let brand = Brand::read(directory)?;
+        let look = brand.look(directory)?;
+        let mut setup = match &brand.game.start {
+            Start::Program {
+                setup: Some(file), ..
+            } => read_setup(&directory.join(file))?,
+            _ => Setup::default(),
+        };
+        let has_setup = setup != Setup::default();
+        setup.game.get_or_insert_with(|| brand.game.id.clone());
+        let data = data.join(&brand.id);
+        std::fs::create_dir_all(&data)
+            .with_context(|| format!("cannot create {}", data.display()))?;
+        Ok(Self {
+            brand,
+            look,
+            setup,
+            has_setup,
+            program: program.into(),
+            data,
+            files: Mutex::default(),
+            game: Mutex::default(),
+        })
+    }
+
+    pub fn look(&self) -> &Look {
+        &self.look
+    }
+
+    pub async fn player(&self) -> Result<Player> {
+        let _files = self.files.lock().await;
+        let mut settings = self.settings()?;
+        if settings.nickname.is_empty() && self.brand.game.start == Start::SanAndreas {
+            settings.nickname = usual_nickname().unwrap_or_default();
+        }
+        Ok(Player {
+            exists: self.profile_path().exists(),
+            settings,
+        })
+    }
+
+    /// Creates a player. Its [phrase](Self::phrase) should be shown next.
+    pub async fn create_player(&self) -> Result<()> {
+        self.add_player(Entropy::new(random()?), false).await
+    }
+
+    pub async fn restore_player(&self, phrase: &str) -> Result<()> {
+        let words: Vec<_> = phrase.split_whitespace().map(str::to_lowercase).collect();
+        let phrase = Zeroizing::new(words.join(" "));
+        let secret = Entropy::from_phrase(&phrase).map_err(|_| Code::WrongPhrase)?;
+        self.add_player(secret, true).await
+    }
+
+    async fn add_player(&self, secret: Entropy, phrase_saved: bool) -> Result<()> {
+        let network = self.network()?;
+        let _files = self.files.lock().await;
+        let path = self.profile_path();
+        if path.exists() {
+            return Err(Code::PlayerExists.into());
+        }
+        Profile::create_protected(&path, network, secret, protection::of_this_system())?;
+        let mut settings = self.settings()?;
+        settings.phrase_saved = phrase_saved;
+        settings.write(&self.settings_path())?;
+        Ok(())
+    }
+
+    /// The recovery phrase, which is the only way to another computer.
+    pub async fn phrase(&self) -> Result<Zeroizing<String>> {
+        let _files = self.files.lock().await;
+        Ok(self.profile()?.secret().to_phrase())
+    }
+
+    pub async fn change_settings(&self, settings: &Settings) -> Result<()> {
+        play::check_nickname(&settings.nickname)?;
+        let _files = self.files.lock().await;
+        settings.write(&self.settings_path())?;
+        Ok(())
+    }
+
+    /// The servers from the Hubs and those that the player has joined.
+    pub async fn servers(&self) -> Result<List> {
+        self.network()?;
+        let _files = self.files.lock().await;
+        // Looking around is possible without a player.
+        let profile = self.profile().ok();
+        let mut hubs = self.hubs()?;
+        let question = Question::Servers(Some(self.brand.game.id.clone()));
+        let (found, problem) = match hubs.ask(&question).await {
+            Ok(found) => (found, None),
+            Err(error) => {
+                let nothing = Found {
+                    catalog: Catalog::default(),
+                    identity: Vec::new(),
+                    asked: 0,
+                };
+                (nothing, Some(Problem::from_error(Code::NoHub, &error)))
+            }
+        };
+        let servers = servers::list(&self.brand, &self.setup, profile.as_ref(), &found);
+        if problem.is_none() {
+            hubs.remember(Vec::new()).await;
+        }
+        Ok(List {
+            servers,
+            asked: found.asked,
+            problem,
+        })
+    }
+
+    /// Signs in to a server and starts the game. `accept_unknown` is the
+    /// decision of the player to try a server that may not fit. For a game
+    /// that the launcher starts itself, this returns when the game ends.
+    pub async fn play(
+        &self,
+        server: &str,
+        accept_unknown: bool,
+        on_stage: impl Fn(Stage),
+    ) -> Result<()> {
+        let server = parse_id(server).context("this is not a ServerID")?;
+        let _game = self.game.try_lock().map_err(|_| Code::Busy)?;
+        let files = self.files.lock().await;
+        let settings = self.settings()?;
+        let nickname = &settings.nickname;
+        play::check_nickname(nickname)?;
+        let mut profile = self.profile()?;
+        let places = Places {
+            program: &self.program,
+            game: settings.game_directory.as_deref(),
+        };
+        // Whoever has no game does not have to visit the server.
+        let program = play::program(&self.brand, &places)?;
+        on_stage(Stage::SigningIn);
+        let mut hubs = self.hubs()?;
+        let visited = play::sign_in(&mut profile, &mut hubs, server, nickname).await?;
+        let accept_unknown = accept_unknown || !self.has_setup;
+        play::check_fit(&self.brand, &self.setup, &visited, accept_unknown)?;
+        on_stage(Stage::Starting);
+        match (&self.brand.game.start, program) {
+            (Start::Program { arguments, .. }, Some(program)) => {
+                hubs.remember(visited.joined.hubs).await;
+                // The player can look at the list while the game runs.
+                drop(files);
+                play::run_program(
+                    &program, arguments, &profile, &hubs, server, nickname, on_stage,
+                )
+                .await
+            }
+            _ => {
+                let game = settings.game_directory.as_deref();
+                play::start_san_andreas(&visited, &hubs, game).await?;
+                hubs.remember(visited.joined.hubs).await;
+                Ok(())
+            }
+        }
+    }
+
+    fn network(&self) -> Result<Network> {
+        Ok(self.brand.network.ok_or(Code::NotConfigured)?)
+    }
+
+    fn hubs(&self) -> Result<Hubs> {
+        let choice = HubChoice {
+            named: self.brand.hubs.clone(),
+            wanted: HUBS,
+            list: HubList::open(&self.data.join("hubs.txt"))?,
+            allowed: self.brand.allow_networks.clone(),
+        };
+        Ok(Hubs::new(choice, self.network()?, |note| {
+            eprintln!("{note}")
+        }))
+    }
+
+    fn profile(&self) -> Result<Profile> {
+        let path = self.profile_path();
+        if !path.exists() {
+            return Err(Code::NoPlayer.into());
+        }
+        Profile::open_protected(&path, protection::of_this_system())
+            .map_err(|error| Problem::from_error(Code::PlayerUnreadable, &error))
+    }
+
+    fn settings(&self) -> Result<Settings> {
+        Ok(Settings::read(&self.settings_path())?)
+    }
+
+    fn profile_path(&self) -> PathBuf {
+        self.data.join("player.profile")
+    }
+
+    fn settings_path(&self) -> PathBuf {
+        self.data.join("settings.json")
+    }
+}

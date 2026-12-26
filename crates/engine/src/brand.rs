@@ -1,0 +1,306 @@
+//! What a server owner changes: the folder `brand` beside the launcher.
+//!
+//! It is read at every start, so an owner needs no compiler. Mistakes are
+//! reported with the name of the field.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Context, Result, bail, ensure};
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
+use crustline_core::record::{Network, SubjectId};
+use crustline_net::hub::HubAddress;
+use crustline_net::outgoing::AddressRange;
+use serde::{Deserialize, Deserializer, Serialize, de};
+use url::Url;
+
+pub const FILE: &str = "brand.json";
+const MAX_PICTURE: u64 = 8 * 1024 * 1024;
+
+/// The contents of `brand.json`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Brand {
+    /// Lets editors check the file. Not used here.
+    #[serde(rename = "$schema", default)]
+    _schema: Option<String>,
+    pub name: String,
+    /// Names the folder with the player and the settings, so it must not
+    /// change after the first release.
+    pub id: String,
+    /// By language, such as `en`.
+    #[serde(default)]
+    pub tagline: BTreeMap<String, String>,
+    #[serde(default)]
+    pub logo: Option<PathBuf>,
+    #[serde(default)]
+    pub background: Option<PathBuf>,
+    /// Replaces the colours of the interface by their names.
+    #[serde(default)]
+    pub colors: BTreeMap<String, String>,
+    #[serde(default)]
+    pub links: Vec<Link>,
+    /// `null` until the owner has chosen one.
+    #[serde(default, deserialize_with = "network")]
+    pub network: Option<Network>,
+    #[serde(default, deserialize_with = "parsed")]
+    pub hubs: Vec<HubAddress>,
+    /// Shows only these servers, in this order. Empty shows all.
+    #[serde(default, deserialize_with = "server_ids")]
+    pub servers: Vec<SubjectId>,
+    pub game: Game,
+    /// Only for tests in a local network.
+    #[serde(default, deserialize_with = "parsed")]
+    pub allow_networks: Vec<AddressRange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Link {
+    pub label: String,
+    pub url: Url,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Game {
+    /// As the servers announce it, for example `mp.open`.
+    pub id: String,
+    pub start: Start,
+}
+
+/// How the game is started.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Start {
+    /// With the open.mp launcher or SA-MP, whichever is installed.
+    SanAndreas,
+    /// A game that contains the Crustline library.
+    Program {
+        /// In the folder of the game.
+        program: PathBuf,
+        #[serde(default)]
+        arguments: Vec<String>,
+        /// Folder of the game, beside the launcher. Without it, the player
+        /// chooses where the game is.
+        #[serde(default)]
+        directory: Option<PathBuf>,
+        /// File in the folder of the brand that says which servers fit.
+        #[serde(default)]
+        setup: Option<PathBuf>,
+    },
+}
+
+/// What the interface may know.
+#[derive(Clone, Debug, Serialize)]
+pub struct Look {
+    pub name: String,
+    pub tagline: BTreeMap<String, String>,
+    /// Pictures as `data:` addresses, so that the interface needs no files.
+    pub logo: Option<String>,
+    pub background: Option<String>,
+    pub colors: BTreeMap<String, String>,
+    pub links: Vec<Link>,
+    pub is_configured: bool,
+    /// The launcher is for certain servers and not for the whole network.
+    pub has_own_servers: bool,
+    /// The player has to say where the game is, or can do so.
+    pub asks_for_game: bool,
+}
+
+impl Brand {
+    pub fn read(directory: &Path) -> Result<Self> {
+        let path = directory.join(FILE);
+        let text = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let brand: Self = serde_json::from_slice(&text)
+            .with_context(|| format!("{} has a mistake", path.display()))?;
+        brand
+            .check()
+            .with_context(|| format!("{} has a mistake", path.display()))?;
+        Ok(brand)
+    }
+
+    fn check(&self) -> Result<()> {
+        ensure!(!self.name.trim().is_empty(), "\"name\" is empty");
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+        ensure!(
+            (3..=64).contains(&self.id.len())
+                && self.id.chars().all(is_plain)
+                && self.id.starts_with(|c: char| c.is_ascii_alphabetic())
+                && !self.id.ends_with('.'),
+            "\"id\" has 3 to 64 letters, digits, dots or dashes, such as com.example.launcher"
+        );
+        for (name, color) in &self.colors {
+            let digits = color.strip_prefix('#').unwrap_or_default();
+            let is_color = matches!(digits.len(), 3 | 6 | 8)
+                && digits.bytes().all(|digit| digit.is_ascii_hexdigit());
+            ensure!(
+                is_color,
+                "the color {name:?} is not written like \"#5b9bdb\""
+            );
+            let is_name = name.bytes().all(|c| c.is_ascii_lowercase() || c == b'-');
+            ensure!(is_name, "there is no color {name:?}");
+        }
+        for link in &self.links {
+            ensure!(
+                link.url.scheme() == "https",
+                "the link {:?} does not start with https://",
+                link.label
+            );
+        }
+        ensure!(!self.game.id.is_empty(), "\"game\": \"id\" is empty");
+        let mut files: Vec<_> = self.logo.iter().chain(&self.background).collect();
+        if let Start::Program {
+            program,
+            directory,
+            setup,
+            ..
+        } = &self.game.start
+        {
+            files.extend([program].into_iter().chain(directory).chain(setup));
+        }
+        for file in files {
+            let mut parts = file.components();
+            ensure!(
+                !file.as_os_str().is_empty()
+                    && parts.all(|part| matches!(part, Component::Normal(_) | Component::CurDir)),
+                "{:?} has to be a path inside its folder",
+                file.display()
+            );
+        }
+        Ok(())
+    }
+
+    pub fn look(&self, directory: &Path) -> Result<Look> {
+        let picture = |file: &Option<PathBuf>| {
+            let file = file.as_ref().map(|file| directory.join(file));
+            file.map(|file| data_address(&file)).transpose()
+        };
+        Ok(Look {
+            name: self.name.clone(),
+            tagline: self.tagline.clone(),
+            logo: picture(&self.logo)?,
+            background: picture(&self.background)?,
+            colors: self.colors.clone(),
+            links: self.links.clone(),
+            is_configured: self.network.is_some(),
+            has_own_servers: !self.servers.is_empty(),
+            asks_for_game: match &self.game.start {
+                Start::SanAndreas => true,
+                Start::Program { directory, .. } => directory.is_none(),
+            },
+        })
+    }
+}
+
+fn data_address(path: &Path) -> Result<String> {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    let kind = match extension.map(str::to_ascii_lowercase).as_deref() {
+        Some("svg") => "svg+xml",
+        Some("png") => "png",
+        Some("jpg" | "jpeg") => "jpeg",
+        Some("webp") => "webp",
+        _ => bail!("{} is not an SVG, PNG, JPEG or WebP file", path.display()),
+    };
+    let context = || format!("cannot read {}", path.display());
+    let size = fs::metadata(path).with_context(context)?.len();
+    ensure!(size <= MAX_PICTURE, "{} is over 8 MB", path.display());
+    let bytes = fs::read(path).with_context(context)?;
+    Ok(format!(
+        "data:image/{kind};base64,{}",
+        BASE64_STANDARD.encode(bytes)
+    ))
+}
+
+fn network<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Network>, D::Error> {
+    let Some(text) = Option::<String>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    let mut network = [0; 8];
+    hex::decode_to_slice(&text, &mut network)
+        .map_err(|_| de::Error::custom("\"network\" has 16 hexadecimal digits"))?;
+    Ok(Some(Network(network)))
+}
+
+fn server_ids<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<SubjectId>, D::Error> {
+    let texts = Vec::<String>::deserialize(deserializer)?;
+    texts
+        .iter()
+        .map(|text| parse_id(text).ok_or_else(|| de::Error::custom(wrong_id(text))))
+        .collect()
+}
+
+pub fn parse_id(text: &str) -> Option<SubjectId> {
+    let mut id = [0; 32];
+    hex::decode_to_slice(text, &mut id).ok()?;
+    Some(SubjectId(id))
+}
+
+fn wrong_id(text: &str) -> String {
+    format!("{text:?} is not a ServerID of 64 hexadecimal digits")
+}
+
+fn parsed<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: std::str::FromStr<Err: std::fmt::Display>,
+{
+    let texts = Vec::<String>::deserialize(deserializer)?;
+    let parse = |text: &String| {
+        text.parse()
+            .map_err(|error| de::Error::custom(format!("{text:?}: {error}")))
+    };
+    texts.iter().map(parse).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn read(change: impl FnOnce(&mut Value)) -> Result<Brand> {
+        let mut value = json!({
+            "name": "Example", "id": "com.example.launcher",
+            "network": "0011223344556677",
+            "game": { "id": "org.example.game", "start": { "kind": "program", "program": "game.exe" } }
+        });
+        change(&mut value);
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join(FILE), value.to_string()).unwrap();
+        Brand::read(directory.path())
+    }
+
+    #[test]
+    fn the_brand_of_this_repository_is_correct() {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../brand");
+        let look = Brand::read(&directory).unwrap().look(&directory).unwrap();
+        assert!(look.logo.unwrap().starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn mistakes_are_named() {
+        assert!(read(|_| {}).is_ok());
+        let cases: [(&str, Value, &str); 9] = [
+            ("id", json!("../other"), "\"id\" has"),
+            ("network", json!("12"), "16 hexadecimal digits"),
+            ("servers", json!(["12"]), "not a ServerID"),
+            ("hubs", json!(["nonsense"]), "nonsense"),
+            ("colors", json!({ "accent": "red;}" }), "accent"),
+            ("logo", json!("../logo.svg"), "../logo.svg"),
+            ("logo", json!("/etc/passwd"), "/etc/passwd"),
+            (
+                "links",
+                json!([{ "label": "Site", "url": "file:///etc" }]),
+                "https://",
+            ),
+            ("colour", json!({}), "colour"),
+        ];
+        for (field, value, expected) in cases {
+            let error = read(|brand| brand[field] = value).unwrap_err();
+            assert!(format!("{error:#}").contains(expected), "{error:#}");
+        }
+    }
+}

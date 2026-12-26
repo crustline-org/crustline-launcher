@@ -1,0 +1,144 @@
+//! The window of the launcher. All work is done by the engine.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+
+use crustline_launcher_engine::brand::Look;
+use crustline_launcher_engine::{Code, Engine, List, Player, Problem, Settings, Stage};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+/// Names another folder than `brand` beside the launcher, for developers.
+const BRAND: &str = "CRUSTLINE_BRAND";
+
+type Result<T> = std::result::Result<T, Problem>;
+
+/// If the brand has a mistake, the window opens anyway and shows it.
+struct Launcher(std::result::Result<Engine, Problem>);
+
+impl Launcher {
+    fn open(app: &AppHandle) -> Self {
+        let engine = || -> std::result::Result<Engine, Box<dyn std::error::Error>> {
+            let program = std::env::current_exe()?;
+            let program = program.parent().ok_or("the launcher has no folder")?;
+            let brand = match std::env::var_os(BRAND) {
+                Some(brand) => PathBuf::from(brand),
+                None => app.path().resource_dir()?.join("brand"),
+            };
+            let data = app.path().local_data_dir()?;
+            Engine::open(&brand, program, &data).map_err(|error| format!("{error:#}").into())
+        };
+        Self(engine().map_err(|error| Problem::new(Code::Other, error)))
+    }
+
+    fn engine(&self) -> Result<&Engine> {
+        self.0.as_ref().map_err(Clone::clone)
+    }
+}
+
+#[tauri::command]
+fn look(launcher: State<'_, Launcher>) -> Result<Look> {
+    Ok(launcher.engine()?.look().clone())
+}
+
+#[tauri::command]
+async fn player(launcher: State<'_, Launcher>) -> Result<Player> {
+    launcher.engine()?.player().await
+}
+
+#[tauri::command]
+async fn create_player(launcher: State<'_, Launcher>) -> Result<()> {
+    launcher.engine()?.create_player().await
+}
+
+#[tauri::command]
+async fn restore_player(launcher: State<'_, Launcher>, phrase: String) -> Result<()> {
+    launcher.engine()?.restore_player(&phrase).await
+}
+
+#[tauri::command]
+async fn phrase(launcher: State<'_, Launcher>) -> Result<String> {
+    let phrase = launcher.engine()?.phrase().await?;
+    Ok(phrase.to_string())
+}
+
+#[tauri::command]
+async fn change_settings(launcher: State<'_, Launcher>, settings: Settings) -> Result<()> {
+    launcher.engine()?.change_settings(&settings).await
+}
+
+#[tauri::command]
+async fn servers(launcher: State<'_, Launcher>) -> Result<List> {
+    launcher.engine()?.servers().await
+}
+
+#[tauri::command]
+async fn play(
+    launcher: State<'_, Launcher>,
+    server: String,
+    accept_unknown: bool,
+    on_stage: Channel<Stage>,
+) -> Result<()> {
+    let report = move |stage| {
+        // The window may have been closed.
+        let _ = on_stage.send(stage);
+    };
+    let engine = launcher.engine()?;
+    engine.play(&server, accept_unknown, report).await
+}
+
+/// Lets the player choose the folder of the game. `None` if they changed their
+/// mind.
+#[tauri::command]
+async fn choose_directory(app: AppHandle) -> Option<PathBuf> {
+    // This command runs beside the main thread, which a dialog must not block.
+    let chosen = app.dialog().file().blocking_pick_folder()?;
+    chosen.into_path().ok()
+}
+
+/// Opens a link of the brand in the browser. The page names it by its number
+/// and cannot open anything else.
+#[tauri::command]
+fn open_link(launcher: State<'_, Launcher>, index: usize) -> Result<()> {
+    let links = &launcher.engine()?.look().links;
+    let link = links.get(index).ok_or(Code::Other)?;
+    open::that_detached(link.url.as_str()).map_err(|error| Problem::new(Code::Other, error))
+}
+
+fn main() {
+    let builder = tauri::Builder::default();
+    // A second launcher would write the same files.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let launcher = Launcher::open(app.handle());
+            if let (Ok(engine), Some(window)) = (&launcher.0, app.get_webview_window("main")) {
+                window.set_title(&engine.look().name)?;
+            }
+            app.manage(launcher);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            look,
+            player,
+            create_player,
+            restore_player,
+            phrase,
+            change_settings,
+            servers,
+            play,
+            choose_directory,
+            open_link
+        ])
+        .run(tauri::generate_context!())
+        .expect("the window cannot be opened");
+}

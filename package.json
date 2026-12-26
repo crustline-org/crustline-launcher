@@ -1,0 +1,22 @@
+{
+  "name": "crustline-launcher",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "tauri dev",
+    "dev:page": "vite",
+    "build": "node scripts/build.mjs",
+    "build:page": "tsc && vite build",
+    "check": "tsc",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

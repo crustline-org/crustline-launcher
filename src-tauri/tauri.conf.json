@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Crustline",
+  "identifier": "online.crustline.launcher",
+  "build": {
+    "beforeDevCommand": "npm run dev:page",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build:page",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Crustline",
+        "width": 1120,
+        "height": 720,
+        "minWidth": 720,
+        "minHeight": 520,
+        "backgroundColor": "#0a1426"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "deb"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "resources": { "../brand/": "brand/" },
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  }
+}

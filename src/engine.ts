@@ -1,0 +1,92 @@
+// The engine behind the window, as `src-tauri/src/main.rs` offers it.
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+
+export interface Look {
+  name: string;
+  tagline: Record<string, string>;
+  logo: string | null;
+  background: string | null;
+  colors: Record<string, string>;
+  links: { label: string; url: string }[];
+  is_configured: boolean;
+  has_own_servers: boolean;
+  asks_for_game: boolean;
+}
+
+export interface Settings {
+  nickname: string;
+  language: string | null;
+  game_directory: string | null;
+  phrase_saved: boolean;
+}
+
+export interface Player {
+  exists: boolean;
+  settings: Settings;
+}
+
+export interface Server {
+  id: string;
+  name: string;
+  players: number | null;
+  max_players: number | null;
+  hubs: number;
+  is_saved: boolean;
+  fit: "yes" | "no" | "unknown";
+  reasons: string[];
+}
+
+export interface Problem {
+  code: string;
+  detail: string;
+}
+
+export interface ServerList {
+  servers: Server[];
+  asked: number;
+  problem: Problem | null;
+}
+
+export type Stage = "signing_in" | "starting" | "running";
+
+/** Every call fails with a `Problem`. */
+export interface Engine {
+  look(): Promise<Look>;
+  player(): Promise<Player>;
+  createPlayer(): Promise<void>;
+  restorePlayer(phrase: string): Promise<void>;
+  phrase(): Promise<string>;
+  changeSettings(settings: Settings): Promise<void>;
+  servers(): Promise<ServerList>;
+  play(server: string, acceptUnknown: boolean, onStage: (stage: Stage) => void): Promise<void>;
+  chooseDirectory(): Promise<string | null>;
+  openLink(index: number): Promise<void>;
+}
+
+const real: Engine = {
+  look: () => invoke("look"),
+  player: () => invoke("player"),
+  createPlayer: () => invoke("create_player"),
+  restorePlayer: (phrase) => invoke("restore_player", { phrase }),
+  phrase: () => invoke("phrase"),
+  changeSettings: (settings) => invoke("change_settings", { settings }),
+  servers: () => invoke("servers"),
+  play: (server, acceptUnknown, onStage) =>
+    invoke("play", { server, acceptUnknown, onStage: new Channel(onStage) }),
+  chooseDirectory: () => invoke("choose_directory"),
+  openLink: (index) => invoke("open_link", { index }),
+};
+
+/** In an ordinary browser, the page works with invented servers. */
+export async function connect(): Promise<Engine> {
+  if (isTauri()) return real;
+  const { demo } = await import("./demo");
+  return demo(new URLSearchParams(location.search));
+}
+
+export function toProblem(error: unknown): Problem {
+  if (typeof error === "object" && error !== null && "code" in error && "detail" in error) {
+    return error as Problem;
+  }
+  return { code: "other", detail: String(error) };
+}

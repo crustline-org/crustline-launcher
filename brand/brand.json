@@ -1,0 +1,22 @@
+{
+  "$schema": "../docs/brand.schema.json",
+  "name": "Crustline",
+  "id": "online.crustline.launcher",
+  "tagline": {
+    "en": "Find a server and play",
+    "ru": "Найди сервер и играй"
+  },
+  "logo": "logo.png",
+  "background": null,
+  "colors": {},
+  "links": [
+    { "label": "crustline.online", "url": "https://crustline.online" }
+  ],
+  "network": null,
+  "hubs": [],
+  "servers": [],
+  "game": {
+    "id": "mp.open",
+    "start": { "kind": "san-andreas" }
+  }
+}
