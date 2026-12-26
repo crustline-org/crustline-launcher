@@ -19,7 +19,58 @@
   ],
   "servers": [],
   "game": {
-    "id": "mp.open",
-    "start": { "kind": "san-andreas" }
+    "id": "mp.sawgrass",
+    "start": {
+      "kind": "layer",
+      "starter": {
+        "program": "opentrack/opentrack-start.exe",
+        "arguments": ["--history", "https://data.opentrack.online"],
+        "client": { "file": "sawgrass/sawgrass_client_module.dll", "argument": "--sawgrass" }
+      },
+      "arguments": ["run", "{game}", "--execute"],
+      "layers": [
+        {
+          "name": "VODKA",
+          "note": "NVIDIA",
+          "program": "VODKA/vodka.exe",
+          "arguments": ["run", "{game}", "--console", "series-x", "--execute"],
+          "environment": { "LARP_NO_MODS": "0" },
+          "modules_variable": "LARP_MODS_DIR"
+        },
+        {
+          "name": "LARP More Better",
+          "program": "LarpMoreBetter/bin/larp.exe",
+          "unpacked": true,
+          "with": "bin/version.json",
+          "arguments": ["run", "{game}", "--execute", "--config", "{home}/lmb.toml"],
+          "environment": {
+            "LARP_NO_MODS": "1",
+            "VISE_XINPUT_NO_BOOTSTRAP": "1",
+            "VISE_DISABLE_BOOTSTRAP": "1",
+            "LARP_DATA_DIR": "{home}/data"
+          }
+        },
+        {
+          "name": "LARP",
+          "program": "larp/bin/larp.exe",
+          "unpacked": true,
+          "arguments": ["run", "{game}", "--execute"],
+          "environment": { "LARP_NO_MODS": "1" }
+        },
+        {
+          "name": "LARP",
+          "program": "larp/larp.exe",
+          "unpacked": true,
+          "arguments": ["run", "{game}", "--execute"],
+          "environment": { "LARP_NO_MODS": "1" }
+        },
+        {
+          "name": "VIctory",
+          "program": "VIctory/victory.exe",
+          "unpacked": true,
+          "arguments": ["run", "{game}", "--execute"]
+        }
+      ]
+    }
   }
 }

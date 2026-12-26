@@ -17,6 +17,7 @@ use crustline_net::outgoing::AddressRange;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use url::Url;
 
+use crate::game::Wanted;
 use crate::layers::{Environment, Preset};
 
 pub const FILE: &str = "brand.json";
@@ -110,11 +111,16 @@ pub enum Start {
     /// both.
     Layer {
         /// Name of the game's file in the folder that the player chooses.
-        program: PathBuf,
+        /// Without it, any game for a console fits that says what it is.
+        #[serde(default)]
+        program: Option<PathBuf>,
         /// Library beside the launcher that brings Crustline into the game.
         #[serde(default)]
         module: Option<PathBuf>,
-        /// For the module.
+        /// Instead of a module.
+        #[serde(default)]
+        starter: Option<Starter>,
+        /// For the module or the starter.
         #[serde(default)]
         environment: Environment,
         /// For layers that are not in `layers`.
@@ -126,7 +132,38 @@ pub enum Start {
     },
 }
 
+/// A program that starts the layer with a list of servers in the game and signs
+/// the player in by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Starter {
+    /// Beside the launcher.
+    pub program: PathBuf,
+    /// In addition to those that it always gets.
+    #[serde(default)]
+    pub arguments: Vec<String>,
+    #[serde(default)]
+    pub client: Option<Client>,
+}
+
+/// The module that connects the game with a server.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Client {
+    /// Beside the launcher, or anywhere on the disks of the player.
+    pub file: PathBuf,
+    /// The argument of the starter before its path.
+    pub argument: String,
+}
+
 impl Start {
+    pub fn starter(&self) -> Option<&Starter> {
+        match self {
+            Self::Layer { starter, .. } => starter.as_ref(),
+            _ => None,
+        }
+    }
+
     pub fn setup(&self) -> Option<&Path> {
         match self {
             Self::SanAndreas => None,
@@ -136,15 +173,18 @@ impl Start {
 }
 
 impl Game {
-    /// What the folder of the game contains. `None` if the owner delivers the
-    /// game together with the launcher.
-    pub fn wanted(&self) -> Option<&Path> {
+    /// By what the game is recognized. `None` if the owner delivers it together
+    /// with the launcher.
+    pub fn wanted(&self) -> Option<Wanted> {
         match &self.start {
-            Start::SanAndreas => Some(Path::new("gta_sa.exe")),
+            Start::SanAndreas => Some(Wanted::File("gta_sa.exe".into())),
             Start::Program {
                 directory: Some(_), ..
             } => None,
-            Start::Program { program, .. } | Start::Layer { program, .. } => Some(program),
+            Start::Program { program, .. } => Some(Wanted::File(program.clone())),
+            Start::Layer { program, .. } => {
+                Some(program.clone().map_or(Wanted::Console, Wanted::File))
+            }
         }
     }
 }
@@ -170,6 +210,10 @@ pub struct Look {
     /// The player has to say where the game is, or can do so.
     pub asks_for_game: bool,
     pub uses_layers: bool,
+    /// The name of the module that a starter needs, without its ending.
+    pub client: Option<String>,
+    /// The game shows the list itself and can start without a server.
+    pub starts_alone: bool,
 }
 
 impl Brand {
@@ -225,12 +269,25 @@ impl Brand {
             Start::Layer {
                 program,
                 module,
+                starter,
                 environment,
                 layers,
                 setup,
                 ..
             } => {
-                files.extend([program].into_iter().chain(module).chain(setup));
+                files.extend(program.iter().chain(module).chain(setup));
+                if let Some(starter) = starter {
+                    ensure!(
+                        module.is_none(),
+                        "\"starter\" and \"module\" exclude each other"
+                    );
+                    let client = starter.client.as_ref();
+                    files.extend(
+                        [&starter.program]
+                            .into_iter()
+                            .chain(client.map(|c| &c.file)),
+                    );
+                }
                 check_variables(environment.keys())?;
                 for layer in layers {
                     files.extend([&layer.program].into_iter().chain(&layer.with));
@@ -260,6 +317,7 @@ impl Brand {
             let file = file.as_ref().map(|file| directory.join(file));
             file.map(|file| data_address(&file)).transpose()
         };
+        let starter = self.game.start.starter();
         Ok(Look {
             name: self.name.clone(),
             tagline: self.tagline.clone(),
@@ -272,6 +330,11 @@ impl Brand {
             has_own_servers: !self.servers.is_empty(),
             asks_for_game: self.game.wanted().is_some(),
             uses_layers: matches!(self.game.start, Start::Layer { .. }),
+            client: starter.and_then(|starter| {
+                let name = starter.client.as_ref()?.file.file_stem()?;
+                Some(name.to_string_lossy().into_owned())
+            }),
+            starts_alone: starter.is_some(),
         })
     }
 }
@@ -387,7 +450,18 @@ mod tests {
             })
         };
         assert!(read(|_| {}).is_ok());
-        let cases: [(Change, &str); 4] = [
+        let cases: [(Change, &str); 6] = [
+            (
+                |start| start["starter"] = json!({ "program": "../start.exe" }),
+                "../start.exe",
+            ),
+            (
+                |start| {
+                    start["module"] = json!("module.dll");
+                    start["starter"] = json!({ "program": "start.exe" });
+                },
+                "exclude each other",
+            ),
             (
                 |start| start["module"] = json!("../module.dll"),
                 "../module.dll",

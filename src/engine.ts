@@ -14,6 +14,10 @@ export interface Look {
   has_own_servers: boolean;
   asks_for_game: boolean;
   uses_layers: boolean;
+  /** Name of the module that connects the game with a server, if one is needed. */
+  client: string | null;
+  /** The game shows the servers itself and can start without one. */
+  starts_alone: boolean;
 }
 
 export interface Settings {
@@ -32,6 +36,20 @@ export interface Layer {
   note: string;
   is_ready: boolean;
   is_chosen: boolean;
+}
+
+export interface Game {
+  directory: string;
+  name: string;
+  is_chosen: boolean;
+}
+
+/** What is on this computer and needed to play. */
+export interface Installed {
+  games: Game[];
+  layers: Layer[];
+  client: string | null;
+  is_complete: boolean;
 }
 
 export interface Player {
@@ -85,15 +103,16 @@ export interface Engine {
   restorePlayer(phrase: string): Promise<void>;
   phrase(): Promise<string>;
   changeSettings(settings: Settings): Promise<void>;
-  /** The folder of the game. Looks through the disks if it is not known or `again`. */
-  findGame(again: boolean): Promise<string | null>;
-  /** Looks through the disks if none is known or `again`. */
-  layers(again: boolean): Promise<Layer[]>;
+  /** What is known. With `search`, looks through the disks first. */
+  installed(search: boolean): Promise<Installed>;
+  /** The game in this folder, or `null` if there is none that fits. */
+  gameIn(directory: string): Promise<Game | null>;
   servers(): Promise<ServerList>;
   setFavourite(server: string, isFavourite: boolean): Promise<void>;
   /** In milliseconds, or `null` if the server does not answer. */
   ping(server: string): Promise<number | null>;
-  play(server: string, acceptUnknown: boolean, onStage: (stage: Stage) => void): Promise<void>;
+  /** Without a server, the player chooses in the game. Only if `starts_alone`. */
+  play(server: string | null, acceptUnknown: boolean, onStage: (stage: Stage) => void): Promise<void>;
   chooseDirectory(): Promise<string | null>;
   chooseProgram(): Promise<string | null>;
   openLink(index: number): Promise<void>;
@@ -107,8 +126,8 @@ const real: Engine = {
   restorePlayer: (phrase) => invoke("restore_player", { phrase }),
   phrase: () => invoke("phrase"),
   changeSettings: (settings) => invoke("change_settings", { settings }),
-  findGame: (again) => invoke("find_game", { again }),
-  layers: (again) => invoke("layers", { again }),
+  installed: (search) => invoke("installed", { search }),
+  gameIn: (directory) => invoke("game_in", { directory }),
   servers: () => invoke("servers"),
   setFavourite: (server, isFavourite) => invoke("set_favourite", { server, isFavourite }),
   ping: (server) => invoke("ping", { server }),

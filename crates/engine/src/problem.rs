@@ -45,6 +45,8 @@ pub enum Code {
     GameFailed,
     /// No compatibility layer is installed, or the chosen one is gone.
     LayerMissing,
+    /// A part of the launcher that goes into the game is not there.
+    ModuleMissing,
     /// Another game is being started or is running.
     Busy,
     Other,

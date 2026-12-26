@@ -202,15 +202,15 @@ async fn a_new_player_finds_a_server_and_plays_there_later_without_a_hub() {
     assert_eq!((server.is_favourite, server.played), (false, None));
     engine.set_favourite(&server.id, true).await.unwrap();
 
-    let without_player = engine.play(&world.server, false, |_| {}).await;
+    let without_player = engine.play(Some(&world.server), false, |_| {}).await;
     assert_eq!(without_player.unwrap_err().code, Code::WrongNickname);
     choose_nickname(&engine).await;
-    let without_player = engine.play(&world.server, false, |_| {}).await;
+    let without_player = engine.play(Some(&world.server), false, |_| {}).await;
     assert_eq!(without_player.unwrap_err().code, Code::NoPlayer);
 
     engine.create_player().await.unwrap();
     let stages = RefCell::new(Vec::new());
-    let played = engine.play(&world.server, false, |stage| {
+    let played = engine.play(Some(&world.server), false, |stage| {
         stages.borrow_mut().push(stage)
     });
     played.await.unwrap();
@@ -254,10 +254,16 @@ async fn a_new_player_finds_a_server_and_plays_there_later_without_a_hub() {
         (true, None)
     );
     assert!(list.servers[0].is_favourite && list.servers[0].played.is_some());
-    engine.play(&world.server, false, |_| {}).await.unwrap();
+    engine
+        .play(Some(&world.server), false, |_| {})
+        .await
+        .unwrap();
 
     world.node.stop();
-    let error = engine.play(&world.server, false, |_| {}).await.unwrap_err();
+    let error = engine
+        .play(Some(&world.server), false, |_| {})
+        .await
+        .unwrap_err();
     assert_eq!(error.code, Code::Unreachable);
     assert_eq!(engine.ping(&world.server).await.unwrap(), None);
 }
@@ -270,10 +276,16 @@ async fn problems_with_the_game_are_told_apart() {
     wait_for_servers(&engine).await;
     choose_nickname(&engine).await;
     engine.create_player().await.unwrap();
-    let error = engine.play(&world.server, false, |_| {}).await.unwrap_err();
+    let error = engine
+        .play(Some(&world.server), false, |_| {})
+        .await
+        .unwrap_err();
     assert_eq!(error.code, Code::GameFailed);
     fs::remove_file(world.game("start.sh")).unwrap();
-    let error = engine.play(&world.server, false, |_| {}).await.unwrap_err();
+    let error = engine
+        .play(Some(&world.server), false, |_| {})
+        .await
+        .unwrap_err();
     assert_eq!(error.code, Code::GameMissing);
 }
 
@@ -296,7 +308,7 @@ async fn a_game_starts_in_the_layer_that_the_player_has_chosen() {
     let engine = world.engine();
     choose_nickname(&engine).await;
     engine.create_player().await.unwrap();
-    let play = || engine.play(&world.server, false, |_| {});
+    let play = || engine.play(Some(&world.server), false, |_| {});
     assert_eq!(play().await.unwrap_err().code, Code::LayerMissing);
 
     let layer = path.join("tools/layer-2.0/bin/layer");
@@ -311,14 +323,16 @@ async fn a_game_starts_in_the_layer_that_the_player_has_chosen() {
     settings.added_layers = vec![layer.clone()];
     settings.game_directory = Some(world.game(""));
     engine.change_settings(&settings).await.unwrap();
-    let layers = engine.layers(false).await.unwrap();
+    let layers = engine.installed(false).await.unwrap().layers;
     assert_eq!((layers.len(), layers[0].name.as_str()), (1, "Layer"));
     assert!(layers[0].is_chosen && layers[0].is_ready);
 
     assert_eq!(play().await.unwrap_err().code, Code::GameMissing);
     fs::write(world.game("title.bin"), "").unwrap();
-    let found = engine.find_game(false).await.unwrap();
-    assert_eq!(found, Some(world.game("")));
+    let found = engine.installed(false).await.unwrap();
+    assert_eq!(found.games[0].directory, world.game(""));
+    assert!(found.is_complete);
+    assert_eq!(play().await.unwrap_err().code, Code::ModuleMissing);
     fs::create_dir(path.join("module")).unwrap();
     fs::write(path.join("module/owner.so"), "").unwrap();
     wait_for_servers(&engine).await;

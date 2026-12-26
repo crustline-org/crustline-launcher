@@ -20,11 +20,13 @@ pub struct History {
     pub favourites: BTreeSet<String>,
     pub played: BTreeMap<String, u64>,
     pub bans: BTreeMap<String, Ban>,
-    /// Where the game was found. The player may have chosen another folder in
-    /// the settings.
-    pub game: Option<PathBuf>,
+    /// Where games were found. The player may have chosen another folder in the
+    /// settings.
+    pub games: Vec<PathBuf>,
     /// Programs of layers that were found outside the usual folders.
     pub layers: Vec<PathBuf>,
+    /// The module that a starter needs.
+    pub client: Option<PathBuf>,
 }
 
 /// The last answer of a server to a banned player. Only the next visit shows

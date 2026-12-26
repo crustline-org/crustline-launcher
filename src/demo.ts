@@ -7,11 +7,12 @@
 //   ?nochip        the computer has no TPM 2.0 chip
 //   ?theme=blue    another theme, or light
 //   ?nogame        no game is installed
-//   ?layers        the game needs a compatibility layer
+//   ?layers        the game needs a compatibility layer, or `none` is found
+//   ?nomodule      the module for the servers is missing
 //   ?state=empty   no server is online
 //   ?state=offline no Hub answers
 //   ?play=CODE     starting a game fails with this problem
-import type { Engine, Look, Player, Problem, Server, ServerList } from "./engine";
+import type { Engine, Installed, Look, Player, Problem, Server, ServerList } from "./engine";
 
 const PHRASE = Array.from({ length: 24 }, (_, index) => `example${index + 1}`).join(" ");
 const DELAY = 350;
@@ -95,6 +96,8 @@ export function demo(options: URLSearchParams): Engine {
         has_own_servers: false,
         asks_for_game: true,
         uses_layers: options.has("layers"),
+        client: options.has("layers") ? "example_client" : null,
+        starts_alone: options.has("layers"),
       };
     },
     player: () => after(player, 0),
@@ -152,8 +155,14 @@ export function demo(options: URLSearchParams): Engine {
       onStage("running");
       await after(null, 2000);
     },
-    findGame: () => after(player.settings.game_directory ?? (options.has("nogame") ? null : "D:\\Games\\GTA San Andreas"), 1200),
-    layers: async () => {
+    installed: async (search) => {
+      const games = [
+        { directory: "D:\\Game", name: "Example Game" },
+        { directory: "E:\\Backup\\Game", name: "Example Game" },
+      ];
+      const folder = player.settings.game_directory;
+      if (folder && !games.some(({ directory }) => directory === folder)) games.push({ directory: folder, name: "" });
+      const hasClient = options.has("layers") && !options.has("nomodule");
       const found = [
         { program: "C:\\Programs\\Example\\example.exe", name: "Example Layer", note: "NVIDIA", is_ready: true },
         { program: "D:\\Other-1.2\\other.exe", name: "Other Layer", note: "", is_ready: true },
@@ -166,11 +175,18 @@ export function demo(options: URLSearchParams): Engine {
       }));
       const layers = options.get("layers") === "none" ? added : [...found, ...added];
       const chosen = player.settings.layer ?? layers[0]?.program;
-      await after(null, 800);
-      return layers.map((layer) => ({ ...layer, is_chosen: layer.program === chosen }));
+      const hasGame = !options.has("nogame");
+      const installed: Installed = {
+        games: hasGame ? games.map((game, index) => ({ ...game, is_chosen: folder ? game.directory === folder : index === 0 })) : [],
+        layers: options.has("layers") ? layers.map((layer) => ({ ...layer, is_chosen: layer.program === chosen })) : [],
+        client: hasClient ? "D:\\Example\\example_client.dll" : null,
+        is_complete: hasGame && (!options.has("layers") || (hasClient && layers.length > 0)),
+      };
+      return after(installed, search ? 1200 : DELAY);
     },
+    gameIn: async (directory) => ({ directory, name: "", is_chosen: true }),
     chooseProgram: async () => "D:\\Tools\\mine.exe",
-    chooseDirectory: async () => "C:\\Games\\GTA San Andreas",
+    chooseDirectory: async () => "C:\\Games\\Mine",
     openLink: async (index) => console.log(`link ${index}`),
   };
 }

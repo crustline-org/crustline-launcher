@@ -85,12 +85,32 @@
             },
             {
               "type": "object",
-              "required": ["kind", "program", "layers"],
+              "required": ["kind", "layers"],
               "additionalProperties": false,
               "properties": {
                 "kind": { "const": "layer" },
-                "program": { "type": "string", "description": "File by which the game is found on the disks of the player." },
+                "program": { "type": "string", "description": "File by which the game is found on the disks of the player. Without it, any game for a console that has a MicrosoftGame.Config." },
                 "module": { "type": "string", "description": "Your library, beside the launcher, that is loaded into the game." },
+                "starter": {
+                  "type": "object",
+                  "description": "Instead of module: your program that starts the layer, shows the servers in the game and signs the player in.",
+                  "required": ["program"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "program": { "type": "string", "description": "Beside the launcher." },
+                    "arguments": { "type": "array", "items": { "type": "string" }, "description": "In addition to those that it always gets." },
+                    "client": {
+                      "type": "object",
+                      "description": "The module that connects the game with a server.",
+                      "required": ["file", "argument"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "file": { "type": "string", "description": "Beside the launcher, or anywhere on the disks of the player." },
+                        "argument": { "type": "string", "description": "Argument of the starter before the path of this file." }
+                      }
+                    }
+                  }
+                },
                 "environment": { "$ref": "#/$defs/environment" },
                 "arguments": {
                   "type": "array",

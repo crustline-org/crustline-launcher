@@ -5,7 +5,9 @@
 use std::path::PathBuf;
 
 use crustline_launcher_engine::brand::Look;
-use crustline_launcher_engine::{Code, Engine, Layer, List, Player, Problem, Settings, Stage};
+use crustline_launcher_engine::{
+    Code, Engine, Installed, List, Player, Problem, Settings, ShownGame, Stage,
+};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -79,15 +81,17 @@ async fn change_settings(launcher: State<'_, Launcher>, settings: Settings) -> R
     launcher.engine()?.change_settings(&settings).await
 }
 
-/// Looks for the game on the disks of this computer.
+/// The games and what they need. With `search`, looks for them on the disks of
+/// this computer.
 #[tauri::command]
-async fn find_game(launcher: State<'_, Launcher>, again: bool) -> Result<Option<PathBuf>> {
-    launcher.engine()?.find_game(again).await
+async fn installed(launcher: State<'_, Launcher>, search: bool) -> Result<Installed> {
+    launcher.engine()?.installed(search).await
 }
 
+/// The game in a folder that the player has chosen.
 #[tauri::command]
-async fn layers(launcher: State<'_, Launcher>, again: bool) -> Result<Vec<Layer>> {
-    launcher.engine()?.layers(again).await
+async fn game_in(launcher: State<'_, Launcher>, directory: PathBuf) -> Result<Option<ShownGame>> {
+    Ok(launcher.engine()?.game_in(&directory))
 }
 
 #[tauri::command]
@@ -113,7 +117,7 @@ async fn ping(launcher: State<'_, Launcher>, server: String) -> Result<Option<u6
 #[tauri::command]
 async fn play(
     launcher: State<'_, Launcher>,
-    server: String,
+    server: Option<String>,
     accept_unknown: bool,
     on_stage: Channel<Stage>,
 ) -> Result<()> {
@@ -122,7 +126,7 @@ async fn play(
         let _ = on_stage.send(stage);
     };
     let engine = launcher.engine()?;
-    engine.play(&server, accept_unknown, report).await
+    engine.play(server.as_deref(), accept_unknown, report).await
 }
 
 /// Lets the player choose the folder of the game. `None` if they changed their
@@ -183,8 +187,8 @@ fn main() {
             phrase,
             open_words,
             change_settings,
-            find_game,
-            layers,
+            installed,
+            game_in,
             servers,
             set_favourite,
             ping,

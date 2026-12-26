@@ -25,14 +25,15 @@ Download it from the [releases](https://github.com/crustline-org/crustline-launc
 
 | Game | Windows | Linux |
 |---|---|---|
-| San Andreas Multiplayer, as set in this repository | Yes | With [Wine](https://www.winehq.org) |
+| A console game of yours in a compatibility layer, as set in this repository | Yes, with the [module for the list](docs/branding.md#a-starter), which is not in this repository | No |
+| San Andreas Multiplayer, [with one line in the brand](docs/branding.md#the-game) | Yes | With [Wine](https://www.winehq.org) |
 | A game with the Crustline library | Yes | Yes |
 
 ## What players get
 
 - **No account.** A key on the computer takes its place. Every server recognizes the player by it, and no two servers see the same one.
 - **24 words instead of "forgot password".** They bring the player to another computer.
-- **The game is found by itself**, wherever it is on the computer.
+- **The game is found by itself**, wherever it is on the computer, and so are the compatibility layer and the module that it needs.
 - **A list that nobody can switch off.** It comes from several independent Hubs. Servers that the player knows work even if all Hubs are gone.
 - **Favourites, recent servers and bans** at hand, and filters by language, mode and compatibility.
 - **Clear answers.** A ban shows its reason. A server that needs another version of the game says so before the start.
@@ -53,7 +54,7 @@ On Linux there is no such service yet. There, the launcher keeps the key in a fi
 
 - **Your brand without a compiler.** Name, logo, theme, links and servers are in [one folder](docs/branding.md).
 - **Only your servers, if you want.** Or every server of your game.
-- **More than one way to start a game.** San Andreas Multiplayer, or [a game of your own](docs/branding.md#the-game).
+- **More than one way to start a game.** San Andreas Multiplayer, a console game in a compatibility layer, or [a game of your own](docs/branding.md#the-game).
 - **English and Russian**, and other languages with one file each.
 
 ## Build it

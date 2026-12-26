@@ -1,5 +1,5 @@
 import { el } from "./dom";
-import type { Engine, Layer, Look, Player, Problem } from "./engine";
+import type { Engine, Game, Installed, Layer, Look, Player, Problem } from "./engine";
 import { toProblem } from "./engine";
 import { chooseLanguage, describe, LANGUAGES, t } from "./texts";
 
@@ -243,40 +243,58 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
       ...Object.entries(LANGUAGES).map(([code, texts]) => el("option", { value: code }, texts.language)),
     );
     language.value = settings.language ?? "";
-    const directory = el("output", {}, settings.game_directory ?? "");
-    const find = async (again: boolean) => {
-      directory.textContent = t("game.searching");
-      const found = await engine.findGame(again).catch(() => null);
-      // The player may have chosen a folder in the meantime.
-      directory.textContent = settings.game_directory ?? found ?? t("game.missing");
-    };
-    if (look.asks_for_game && settings.game_directory === null) void find(false);
-    const findAgain = () => {
-      settings.game_directory = null;
-      void find(true);
-    };
+    const game = el("select", { "aria-label": t("settings.game") });
+    const gameOption = ({ directory, name }: Omit<Game, "is_chosen">) =>
+      el("option", { value: directory, title: directory }, name === "" ? directory : `${name} · ${directory}`);
+    game.addEventListener("change", () => {
+      settings.game_directory = game.value || null;
+    });
+    const gameProblem = el("p", { class: "warning", role: "status", hidden: true }, t("game.not_there"));
     const choose = async () => {
-      const chosen = await engine.chooseDirectory();
+      const directory = await engine.chooseDirectory();
+      if (directory === null) return;
+      const chosen = await engine.gameIn(directory).catch(() => null);
+      gameProblem.hidden = chosen !== null;
       if (chosen === null) return;
-      settings.game_directory = chosen;
-      directory.textContent = chosen;
+      if (![...game.options].some((option) => option.value === chosen.directory)) game.append(gameOption(chosen));
+      settings.game_directory = chosen.directory;
+      game.value = chosen.directory;
     };
     const layer = el("select", { "aria-label": t("settings.layer") });
     const layerOption = ({ program, name, note, is_ready }: Omit<Layer, "is_chosen">) => {
       const text = [name, note, !is_ready && t("settings.layer_gone")].filter(Boolean).join(" · ");
       return el("option", { value: program, title: program }, text);
     };
-    const findLayers = async (again: boolean) => {
-      layer.replaceChildren(el("option", { value: "" }, t("layer.searching")));
-      const layers = await engine.layers(again).catch(() => []);
-      // The player may have added one in the meantime.
-      const added = [...layer.options].filter((option) => option.value === settings.layer && option.value);
-      const isListed = layers.some(({ program }) => program === settings.layer);
-      layer.replaceChildren(...layers.map(layerOption), ...(isListed ? [] : added));
-      if (layer.length === 0) layer.append(el("option", { value: "" }, t("settings.layer_none")));
+    /** Fills a list. The player may have added something in the meantime. */
+    const fill = (list: HTMLSelectElement, options: HTMLOptionElement[], chosen: string | null, none: string) => {
+      const added = [...list.options].filter(
+        ({ value }) => value !== "" && value === chosen && !options.some((option) => option.value === value),
+      );
+      list.replaceChildren(...options, ...added);
+      if (list.length === 0) list.append(el("option", { value: "" }, none));
+    };
+    const show = ({ games, layers }: Installed) => {
+      fill(game, games.map(gameOption), settings.game_directory, t("game.missing"));
+      const [first] = games;
+      const isListed = [...game.options].some(({ value }) => value === settings.game_directory);
+      game.value = (isListed ? settings.game_directory : first?.directory) ?? "";
+      fill(layer, layers.map(layerOption), settings.layer, t("settings.layer_none"));
       layer.value = settings.layer ?? layers.find(({ is_chosen }) => is_chosen)?.program ?? "";
     };
-    if (look.uses_layers) void findLayers(false);
+    const find = async (search: boolean) => {
+      for (const button of findButtons) button.disabled = true;
+      if (search) {
+        game.replaceChildren(el("option", { value: "" }, t("game.searching")));
+        layer.replaceChildren(el("option", { value: "" }, t("layer.searching")));
+      }
+      const nothing: Installed = { games: [], layers: [], client: null, is_complete: false };
+      show(await engine.installed(search).catch(() => nothing));
+      for (const button of findButtons) button.disabled = false;
+    };
+    // One search finds everything.
+    const findButton = () => el("button", { type: "button", onclick: () => void find(true) }, t("settings.find"));
+    const findButtons = [findButton(), findButton()] as const;
+    if (look.asks_for_game || look.uses_layers) void find(false);
     layer.addEventListener("change", () => {
       settings.layer = layer.value || null;
     });
@@ -310,10 +328,11 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
           el(
             "div",
             { class: "row" },
-            directory,
-            el("button", { type: "button", onclick: findAgain }, t("settings.find")),
-            el("button", { type: "button", onclick: choose }, t("settings.choose")),
+            game,
+            findButtons[0],
+            el("button", { type: "button", onclick: () => void choose() }, t("settings.choose")),
           ),
+          gameProblem,
         ),
       look.uses_layers &&
         el(
@@ -324,7 +343,7 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
             "div",
             { class: "row" },
             layer,
-            el("button", { type: "button", onclick: () => void findLayers(true) }, t("settings.find")),
+            findButtons[1],
             el("button", { type: "button", onclick: addLayer }, t("settings.add")),
           ),
           el("p", { class: "hint" }, t("settings.layer_hint")),
@@ -364,7 +383,7 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
 }
 
 /** Signs in and starts the game. */
-export function playDialog(engine: Engine, server: { id: string; name: string }, onPlayed: () => void) {
+export function playDialog(engine: Engine, server: { id: string | null; name: string }, onPlayed: () => void) {
   const { body, close } = openDialog(server.name, false);
   const button = (text: string, isPrimary: boolean, onclick: () => void) =>
     el("button", { type: "button", class: isPrimary ? "primary" : "quiet", onclick }, text);

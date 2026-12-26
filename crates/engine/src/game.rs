@@ -1,11 +1,13 @@
 //! Finds the game and the layers that the player has installed. The launcher
 //! brings none.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use crate::text::clean;
 
 /// How deep below a disk or the home folder games are looked for, such as
 /// `Games/title/drive_c/Program Files/Publisher/Title`.
@@ -23,6 +25,85 @@ const SKIPPED: [&str; 8] = [
     "dev",
 ];
 
+/// Describes itself in a game for an Xbox console, by a rule of Microsoft.
+const DESCRIPTION: &str = "MicrosoftGame.Config";
+/// No description is this long.
+const MAX_DESCRIPTION: u64 = 1024 * 1024;
+/// Games for this system need no layer.
+const COMPUTER: &str = "PC";
+
+/// By what a game is recognized.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    /// It has this file.
+    File(PathBuf),
+    /// It is for a console, whatever its name is, and says so itself.
+    Console,
+}
+
+/// A game on this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Game {
+    pub directory: PathBuf,
+    /// As the game calls itself. Otherwise the name of its folder.
+    pub name: String,
+    pub program: PathBuf,
+}
+
+impl Wanted {
+    fn file(&self) -> &Path {
+        match self {
+            Self::File(file) => file,
+            Self::Console => Path::new(DESCRIPTION),
+        }
+    }
+
+    /// The game in this folder.
+    pub fn game_in(&self, directory: &Path) -> Option<Game> {
+        let file = file_in(directory, self.file())?;
+        let (name, program) = match self {
+            Self::File(_) => (None, file),
+            Self::Console => described(directory, &file)?,
+        };
+        let usual = || directory.file_name().unwrap_or_default().to_string_lossy();
+        Some(Game {
+            directory: directory.into(),
+            name: name.unwrap_or_else(|| usual().into_owned()),
+            program,
+        })
+    }
+}
+
+/// The name and the program of a game for a console.
+fn described(directory: &Path, description: &Path) -> Option<(Option<String>, PathBuf)> {
+    if fs::metadata(description).ok()?.len() > MAX_DESCRIPTION {
+        return None;
+    }
+    let text = fs::read_to_string(description).ok()?;
+    let document = roxmltree::Document::parse(text.trim_start_matches('\u{feff}')).ok()?;
+    let all = |name: &'static str| {
+        let nodes = document.descendants();
+        nodes.filter(move |node| node.has_tag_name(name))
+    };
+    let program = all("Executable").find_map(|node| {
+        let system = node.attribute("TargetDeviceFamily");
+        let is_for_players = node.attribute("IsDevOnly") != Some("true");
+        if system.is_none_or(|system| system == COMPUTER) || !is_for_players {
+            return None;
+        }
+        let program = Path::new(node.attribute("Name")?);
+        // The file comes from somewhere, and must not lead out of its folder.
+        let is_inside = program
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
+        is_inside.then(|| file_in(directory, program))?
+    })?;
+    let name = all("ShellVisuals").find_map(|node| node.attribute("DefaultDisplayName"));
+    // Games in several languages have only the number of a text here.
+    let name = name.filter(|name| !name.trim().is_empty() && !name.starts_with("ms-resource:"));
+    Some((name.map(clean), program))
+}
+
 /// The file in this folder. Windows does not care about capital letters, so a
 /// game copied to Linux can have others.
 pub fn file_in(directory: &Path, file: &Path) -> Option<PathBuf> {
@@ -36,30 +117,36 @@ pub fn file_in(directory: &Path, file: &Path) -> Option<PathBuf> {
     same.next().map(|entry| entry.path())
 }
 
-/// Looks through the disks of this computer for a folder with this file.
-pub fn search(file: &Path) -> Option<PathBuf> {
-    let mut found = None;
-    look_around(roots(), &[file], PATIENCE, |folder, _| {
-        found = Some(folder.to_owned());
-        ControlFlow::Break(())
-    });
-    found
+/// What was found on the disks of this computer.
+#[derive(Default)]
+pub struct Found {
+    /// Folders with a game. Those near the top of a disk come first.
+    pub games: Vec<PathBuf>,
+    pub files: Vec<PathBuf>,
 }
 
-/// Looks for all copies of these files, for example of different layers.
-pub fn search_all(files: &[&Path]) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    look_around(roots(), files, PATIENCE, |folder, file| {
-        // Whole disks contain the likely places once more.
-        found.extend(file_in(folder, file).filter(|path| !found.contains(path)));
+/// Looks for all games and for all copies of these files at once, because each
+/// look at the disks takes long.
+pub fn search(wanted: Option<&Wanted>, files: &[&Path]) -> Found {
+    let mut found = Found::default();
+    let mut all: Vec<_> = wanted.iter().map(|wanted| wanted.file()).collect();
+    let of_game = all.first().copied();
+    all.extend(files);
+    look_around(roots(), &all, PATIENCE, |folder, file| {
+        if of_game == Some(file) {
+            let game = wanted.and_then(|wanted| wanted.game_in(folder));
+            found.games.extend(game.map(|game| game.directory));
+        } else {
+            found.files.extend(file_in(folder, file));
+        }
         ControlFlow::Continue(())
     });
     found
 }
 
-/// Reports each folder with one of the files. The folders near the top of
-/// `roots` come first, because games are rarely deep, and the likely places
-/// come before whole disks.
+/// Reports each folder with one of the files. The folders near the top of any
+/// of the `roots` come first, because games are rarely deep. One large disk
+/// must not take the time for the others.
 fn look_around(
     roots: Vec<PathBuf>,
     files: &[&Path],
@@ -72,33 +159,36 @@ fn look_around(
         Some((first, *file))
     });
     let firsts: Vec<_> = firsts.collect();
-    for root in roots {
-        let mut waiting = VecDeque::from([(root, 0)]);
-        while let Some((directory, depth)) = waiting.pop_front() {
-            if Instant::now() > end {
-                return;
+    let mut waiting: VecDeque<_> = roots.into_iter().map(|root| (root, 0)).collect();
+    // Whole disks contain the likely places once more.
+    let mut seen = HashSet::new();
+    while let Some((directory, depth)) = waiting.pop_front() {
+        if Instant::now() > end {
+            return;
+        }
+        if !seen.insert(directory.clone()) {
+            continue;
+        }
+        // Many folders belong to others and cannot be read.
+        for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            for (first, file) in &firsts {
+                if name.eq_ignore_ascii_case(first)
+                    && file_in(&directory, file).is_some()
+                    && report(&directory, file).is_break()
+                {
+                    return;
+                }
             }
-            // Many folders belong to others and cannot be read.
-            for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
-                let name = entry.file_name();
-                for (first, file) in &firsts {
-                    if name.eq_ignore_ascii_case(first)
-                        && file_in(&directory, file).is_some()
-                        && report(&directory, file).is_break()
-                    {
-                        return;
-                    }
-                }
-                // A link is no folder here, so there are no circles.
-                let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-                let name = name.to_string_lossy();
-                let is_skipped = name.starts_with('.')
-                    || SKIPPED
-                        .iter()
-                        .any(|skipped| name.eq_ignore_ascii_case(skipped));
-                if is_folder && !is_skipped && depth < DEPTH {
-                    waiting.push_back((entry.path(), depth + 1));
-                }
+            // A link is no folder here, so there are no circles.
+            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            let name = name.to_string_lossy();
+            let is_skipped = name.starts_with('.')
+                || SKIPPED
+                    .iter()
+                    .any(|skipped| name.eq_ignore_ascii_case(skipped));
+            if is_folder && !is_skipped && depth < DEPTH {
+                waiting.push_back((entry.path(), depth + 1));
             }
         }
     }
@@ -202,5 +292,59 @@ mod tests {
         put("Other/bin/start.exe");
         assert_eq!(search("bin/start.exe", PATIENCE), ["Other"]);
         assert!(search("title.exe", Duration::ZERO).is_empty());
+    }
+
+    #[test]
+    fn a_deep_disk_does_not_hide_another_one() {
+        let (deep, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for (disk, path) in [(&deep, "a/b/c"), (&other, "Game")] {
+            let folder = disk.path().join(path);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("title.exe"), "").unwrap();
+        }
+        let mut found = Vec::new();
+        let roots = vec![deep.path().into(), other.path().into(), deep.path().into()];
+        look_around(roots, &[Path::new("title.exe")], PATIENCE, |folder, _| {
+            found.push(folder.to_owned());
+            ControlFlow::Continue(())
+        });
+        assert_eq!(
+            found,
+            [other.path().join("Game"), deep.path().join("a/b/c")]
+        );
+    }
+
+    #[test]
+    fn a_console_game_says_what_it_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let game = |system: &str, program: &str, name: &str| {
+            let text = format!(
+                "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?>
+                <Game configVersion=\"1\">
+                  <ShellVisuals DefaultDisplayName=\"{name}\" />
+                  <ExecutableList>
+                    <Executable Name=\"tool.exe\" TargetDeviceFamily=\"{system}\" IsDevOnly=\"true\" />
+                    <Executable Name=\"{program}\" TargetDeviceFamily=\"{system}\" />
+                  </ExecutableList>
+                </Game>"
+            );
+            fs::write(folder.path().join("microsoftgame.config"), text).unwrap();
+            Wanted::Console.game_in(folder.path())
+        };
+        for file in ["tool.exe", "title.exe"] {
+            fs::write(folder.path().join(file), "").unwrap();
+        }
+        let found = game("Scarlett", "Title.exe", "A &amp; B").unwrap();
+        assert_eq!(found.name, "A & B");
+        assert!(found.program.ends_with("title.exe") || found.program.ends_with("Title.exe"));
+        let folder_name = folder.path().file_name().unwrap().to_string_lossy();
+        let found = game("Scarlett", "title.exe", "ms-resource:Name").unwrap();
+        assert_eq!(found.name, folder_name);
+        // Starts without a layer.
+        assert_eq!(game("PC", "title.exe", "A"), None);
+        assert_eq!(game("Scarlett", "missing.exe", "A"), None);
+        assert_eq!(game("Scarlett", "../title.exe", "A"), None);
+        fs::write(folder.path().join("microsoftgame.config"), "<Game").unwrap();
+        assert_eq!(Wanted::Console.game_in(folder.path()), None);
     }
 }

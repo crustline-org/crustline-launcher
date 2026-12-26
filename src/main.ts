@@ -5,7 +5,7 @@ import { art } from "./art";
 import { browse, choices, inView, NO_WISHES, type Order, type View } from "./browse";
 import { playDialog, problemView, showPhrase, showSettings, welcome } from "./dialogs";
 import { el } from "./dom";
-import type { Engine, Layer, Look, Player, Server, ServerList } from "./engine";
+import type { Engine, Installed, Look, Player, Server, ServerList } from "./engine";
 import { connect, toProblem, windowControls } from "./engine";
 import { flag, languageName } from "./flags";
 import { icon, type Icon } from "./icons";
@@ -63,10 +63,8 @@ class Launcher {
   private list: ServerList | null = null;
   private wishes = { ...NO_WISHES };
   private selected: string | null = null;
-  /** `undefined` while they are looked for. */
-  private layers: Layer[] | undefined;
-  /** The folder of the game, `null` without one, `undefined` while it is looked for. */
-  private game: string | null | undefined;
+  private installed: Installed = { games: [], layers: [], client: null, is_complete: false };
+  private isSearching = true;
   private isLoading = false;
   private readonly pings = new Map<string, number | null>();
   private readonly rowsById = new Map<string, { row: HTMLElement; ping: HTMLElement }>();
@@ -94,7 +92,7 @@ class Launcher {
       return;
     }
     void this.refresh();
-    void this.findGame();
+    void this.findInstalled();
     setInterval(() => {
       if (!document.hidden) void this.refresh();
     }, REFRESH_MS);
@@ -119,16 +117,18 @@ class Launcher {
     this.setLanguage();
     this.draw();
     if (this.player.state !== "ready") return this.welcome();
-    await this.findGame();
+    await this.findInstalled();
   }
 
-  private async findGame() {
-    if (!this.look.asks_for_game) return;
-    this.game = await this.engine.findGame(false).catch(() => null);
-    this.drawCard();
-    if (!this.look.uses_layers) return;
-    this.layers = await this.engine.layers(false).catch(() => []);
-    this.drawCard();
+  /** Shows what is known, and looks through the disks only if something is missing. */
+  private async findInstalled() {
+    const look = async (search: boolean) => {
+      this.installed = await this.engine.installed(search).catch(() => this.installed);
+      this.isSearching = !search && !this.installed.is_complete;
+      this.drawCard();
+    };
+    await look(false);
+    if (this.isSearching) await look(true);
   }
 
   private draw() {
@@ -190,6 +190,12 @@ class Launcher {
       { class: "quiet icon-only", title: t("refresh"), "aria-label": t("refresh"), onclick: () => void this.refresh() },
       icon("refresh"),
     );
+    const alone = el(
+      "button",
+      { class: "alone", title: t("open_game.text"), onclick: () => this.playAlone() },
+      icon("play"),
+      t("open_game"),
+    );
     const search = el("input", {
       type: "search",
       value: wishes.search,
@@ -215,7 +221,7 @@ class Launcher {
     );
     const tagline = look.tagline[lang] ?? look.tagline["en"];
     this.head.replaceChildren(
-      el("div", { class: "heading" }, el("h1", {}, t(`view.${wishes.view}`)), refresh),
+      el("div", { class: "heading" }, el("h1", {}, t(`view.${wishes.view}`)), refresh, look.starts_alone && alone),
       ...(wishes.view === "servers" && tagline ? [el("p", { class: "tagline" }, tagline)] : []),
       ...(look.has_own_servers
         ? []
@@ -423,26 +429,24 @@ class Launcher {
       no: () => check("bad", t("fit.no"), server.reasons.join("; ")),
       unknown: () => check("open", t("fit.unknown"), t("fit.unknown_text")),
     };
-    const layer = this.layers?.find(({ is_chosen }) => is_chosen);
-    const layerLine = !this.layers
-      ? check("open", t("layer.searching"), "")
-      : layer?.is_ready
-        ? check("good", t("layer.found"), layer.name)
-        : check("bad", t("layer.missing"), t("layer.missing_text"));
-    const gameLine =
-      this.game === undefined
-        ? check("open", t("game.searching"), "")
-        : this.game === null
-          ? check("bad", t("game.missing"), t("game.missing_text"))
-          : check("good", t("game.found"), this.game);
+    const { games, layers, client } = this.installed;
+    const game = games.find(({ is_chosen }) => is_chosen);
+    const layer = layers.find(({ is_chosen, is_ready }) => is_chosen && is_ready);
+    const found = (kind: "game" | "layer" | "client", text: string | undefined) => {
+      const name = this.look.client ?? "";
+      if (text !== undefined) return check("good", t(`${kind}.found`), text);
+      if (this.isSearching) return check("open", t(`${kind}.searching`), "");
+      return check("bad", t(`${kind}.missing`), t(`${kind}.missing_text`, { name }));
+    };
     const ban = server.ban;
     const chipLine = this.player.has_chip
       ? check("good", t("chip.found"), "")
       : check("bad", t("chip.missing"), t("chip.missing_text"));
     return [
-      ...(this.look.asks_for_game ? [gameLine] : []),
+      ...(this.look.asks_for_game ? [found("game", game && `${game.name} · ${game.directory}`)] : []),
       lines[server.fit](),
-      ...(this.look.uses_layers ? [layerLine] : []),
+      ...(this.look.uses_layers ? [found("layer", layer && `${layer.name} · ${layer.program}`)] : []),
+      ...(this.look.client !== null ? [found("client", client ?? undefined)] : []),
       ...(this.player.in_service ? [chipLine] : []),
       ban
         ? check("bad", t("ban.yes", { date: new Date(ban.at).toLocaleDateString(lang) }), ban.text)
@@ -458,6 +462,11 @@ class Launcher {
 
   private play(server: Server) {
     if (this.canPlay(server)) playDialog(this.engine, server, () => void this.refresh());
+  }
+
+  private playAlone() {
+    if (this.player.state !== "ready" || !this.player.has_chip) return;
+    playDialog(this.engine, { id: null, name: t("open_game") }, () => void this.refresh());
   }
 
   private async toggleFavourite(server: Server) {

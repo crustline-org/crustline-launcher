@@ -15,9 +15,10 @@ mod protection;
 mod servers;
 mod service;
 mod settings;
+mod starter;
 mod text;
 
-pub use engine::{Engine, Player, PlayerState};
+pub use engine::{Engine, Installed, Player, PlayerState, ShownGame};
 pub use layers::Shown as Layer;
 pub use play::Stage;
 pub use problem::{Code, Problem};

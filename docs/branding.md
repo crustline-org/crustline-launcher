@@ -101,9 +101,10 @@ Set `theme` to `dark`, `blue` or `light`. Then change single colours, for exampl
 
 | Field | Meaning |
 |---|---|
-| `program` | The file by which the launcher finds the game on the disks of the player |
+| `program` | The file by which the launcher finds the game on the disks of the player. Without it, the launcher takes any game for an Xbox console, because each has a `MicrosoftGame.Config` with its name and its program |
 | `module` | Your library, beside the launcher. Without it, the game has to contain the library already |
-| `environment` | Variables that your library reads |
+| `starter` | Your own program, [instead of a library](#a-starter) |
+| `environment` | Variables that your library or your starter reads |
 | `arguments` | For a layer that the player adds and you do not list. `["run", "{game}"]` if you leave it out |
 | `layers` | What to look for, the best one first. Players can choose another one or add their own in the settings |
 
@@ -118,6 +119,33 @@ For each layer:
 | `modules_variable` | The variable with the folder of modules, if the layer loads them itself. Otherwise the launcher loads your library before the layer runs, which works only on Windows |
 
 `{game}` is the path of the game, and `{home}` the folder of the layer. The launcher downloads neither games nor layers.
+
+### A starter
+
+A starter is a program of yours that starts the layer, shows the servers inside the game and signs the player in by itself. The launcher then also offers to open the game without a server.
+
+```json
+"starter": {
+  "program": "starter/my-starter.exe",
+  "arguments": ["--extra", "1"],
+  "client": { "file": "client/my-client.dll", "argument": "--client" }
+}
+```
+
+`client` is the module that connects the game with a server. The launcher takes the one in its own folder, or else the newest one on the disks of the player.
+
+The starter gets these arguments, then your own, then `--report --` and the command of the layer:
+
+| Argument | Meaning |
+|---|---|
+| `--network`, `--hubs` | As in `brand.json`. Hubs have commas between them |
+| `--game`, `--title` | The `id` of the game, and the path of its program |
+| `--nickname` | What the player wants to be called |
+| Your `argument` | The path of the client module |
+| `--mods-variable` | The `modules_variable` of the layer, if it has one. It is given only together with `client` |
+| `--join` | ServerID, if the player has chosen a server in the launcher |
+
+It writes one line to its standard output for each step: `finding`, `signing-in`, `starting` and `running`. If something is wrong, it writes `problem`, one of `no-chip`, `no-player`, `not-found`, `refused` and `unreachable`, and a text for the player, and ends with a code other than 0. The starter runs until the player leaves the game.
 
 ## Change more than the brand
 

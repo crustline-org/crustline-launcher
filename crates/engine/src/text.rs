@@ -1,6 +1,6 @@
 //! Texts that strangers have written.
 
-/// Longest name of a server that is shown.
+/// Longest text in one line that is shown.
 const MAX_CHARS: usize = 100;
 
 /// Removes characters that could reorder the line, hide something or break the

@@ -22,19 +22,21 @@ use crustline_net::outgoing::resolve;
 use crustline_net::system_clock;
 use serde::Serialize;
 use tokio::net::TcpStream;
+use tokio::process::Command;
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
 use crate::brand::{Brand, Look, Start, parse_id};
-use crate::game::{self, file_in};
+use crate::game::{self, Game, Wanted as WantedGame};
 use crate::history::History;
 use crate::layers::{self, Preset, Shown};
-use crate::play::{self, Places, Stage};
+use crate::play::{self, Places, Ready, Stage};
 use crate::problem::{Code, Problem, Result};
 use crate::protection;
 use crate::servers::{self, Fit, List, sign_in_address};
 use crate::service::{self, Service, Wanted};
 use crate::settings::Settings;
+use crate::starter::{self, Wish};
 
 #[cfg(not(windows))]
 mod in_file;
@@ -89,6 +91,26 @@ pub struct Player {
     /// Whether this computer has the chip that the service needs.
     pub has_chip: bool,
     pub settings: Settings,
+}
+
+/// What is on this computer and needed to play.
+#[derive(Clone, Debug, Serialize)]
+pub struct Installed {
+    /// Empty as well if the game comes with the launcher.
+    pub games: Vec<ShownGame>,
+    /// The compatibility layers. Empty as well if the game needs none.
+    pub layers: Vec<Shown>,
+    /// The module that connects the game with a server, if the brand names one.
+    pub client: Option<PathBuf>,
+    /// Nothing is missing, so there is no need to search.
+    pub is_complete: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ShownGame {
+    pub directory: PathBuf,
+    pub name: String,
+    pub is_chosen: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -268,84 +290,126 @@ impl Engine {
         Ok(())
     }
 
-    /// The folder of the game that the player has installed. It is searched
-    /// for if it is not known yet or `again`, which can take some seconds.
-    pub async fn find_game(&self, again: bool) -> Result<Option<PathBuf>> {
-        let Some(wanted) = self.brand.game.wanted() else {
-            return Ok(None);
-        };
-        let known = {
-            let _files = self.files.lock().await;
-            self.known_game(&self.settings()?)
-        };
-        if known.is_some() && !again {
-            return Ok(known);
+    /// The games, layers and modules that are known. With `search`, all disks
+    /// are looked through first, which can take some seconds.
+    pub async fn installed(&self, search: bool) -> Result<Installed> {
+        if search {
+            self.search().await?;
         }
-        let wanted = wanted.to_owned();
-        let is_san_andreas = self.brand.game.start == Start::SanAndreas;
-        let search = move || {
-            let usual = is_san_andreas.then(usual_directory).flatten();
-            let usual = usual.filter(|folder| file_in(folder, &wanted).is_some());
-            usual.or_else(|| game::search(&wanted))
-        };
-        let found = tokio::task::spawn_blocking(search).await;
-        let found = found.context("the search was interrupted")?;
-        let _files = self.files.lock().await;
-        self.change_history(|history| history.game.clone_from(&found))?;
-        Ok(found)
-    }
-
-    /// What the player has chosen or else what was found, if the game is still
-    /// there.
-    fn known_game(&self, settings: &Settings) -> Option<PathBuf> {
-        let wanted = self.brand.game.wanted()?;
-        let is_there = |folder: &PathBuf| file_in(folder, wanted).is_some();
-        let chosen = settings.game_directory.clone().filter(is_there);
-        let found = || History::read(&self.history_path()).game;
-        chosen.or_else(|| found().filter(is_there))
-    }
-
-    /// The compatibility layers on this computer. Empty if the game needs none.
-    /// If none is in the usual folders, or `again`, all disks are searched,
-    /// which can take some seconds.
-    pub async fn layers(&self, again: bool) -> Result<Vec<Shown>> {
-        let Start::Layer {
-            layers: presets, ..
-        } = &self.brand.game.start
-        else {
-            return Ok(Vec::new());
-        };
-        let known = self.known_layers(presets).await?;
-        if known.iter().any(|layer| layer.is_ready) && !again {
-            return Ok(known);
-        }
-        let presets_there = presets.clone();
-        let search = move || {
-            let files: Vec<_> = presets_there.iter().map(Preset::inner_path).collect();
-            let mut found = game::search_all(&files);
-            found.retain(|program| presets_there.iter().any(|preset| preset.fits(program)));
-            found
-        };
-        let found = tokio::task::spawn_blocking(search).await;
-        let found = found.context("the search was interrupted")?;
-        {
-            let _files = self.files.lock().await;
-            self.change_history(|history| history.layers = found)?;
-        }
-        self.known_layers(presets).await
-    }
-
-    async fn known_layers(&self, presets: &[Preset]) -> Result<Vec<Shown>> {
         let _files = self.files.lock().await;
         let settings = self.settings()?;
-        let game = self.known_game(&settings);
-        let layers = self.layer_programs(&settings);
-        let places = Places::new(&self.program, &settings, game.as_deref(), &layers);
+        let games = self.games(&settings);
+        let start = &self.brand.game.start;
+        let layers = match start {
+            Start::Layer { layers, .. } => {
+                let game = games.first().map(|game| game.directory.as_path());
+                self.known_layers(layers, &settings, game)
+            }
+            _ => Vec::new(),
+        };
+        let client = self.client();
+        let needs_client = start.starter().is_some_and(|it| it.client.is_some());
+        let has_layer = layers.iter().any(|layer| layer.is_ready);
+        let is_complete = (!games.is_empty() || !self.look.asks_for_game)
+            && (has_layer || !self.look.uses_layers)
+            && (client.is_some() || !needs_client);
+        let games = games
+            .into_iter()
+            .enumerate()
+            .map(|(index, game)| ShownGame {
+                directory: game.directory,
+                name: game.name,
+                is_chosen: index == 0,
+            });
+        Ok(Installed {
+            games: games.collect(),
+            layers,
+            client,
+            is_complete,
+        })
+    }
+
+    async fn search(&self) -> Result<()> {
+        let wanted = self.brand.game.wanted();
+        let presets = match &self.brand.game.start {
+            Start::Layer { layers, .. } => layers.clone(),
+            _ => Vec::new(),
+        };
+        let starter = self.brand.game.start.starter();
+        let client = starter.and_then(|starter| starter.client.clone());
+        let work = move || {
+            let client = client.as_ref().map(|client| client.file.as_path());
+            let mut files: Vec<_> = presets.iter().map(Preset::inner_path).collect();
+            files.extend(client);
+            let found = game::search(wanted.as_ref(), &files);
+            let (clients, mut layers): (Vec<_>, Vec<_>) = found
+                .files
+                .into_iter()
+                .partition(|path| client.is_some_and(|client| ends_with(path, client)));
+            layers.retain(|program| presets.iter().any(|preset| preset.fits(program)));
+            // The disks can have several versions of it.
+            let time = |path: &PathBuf| path.metadata().and_then(|file| file.modified()).ok();
+            (found.games, layers, clients.into_iter().max_by_key(time))
+        };
+        let found = tokio::task::spawn_blocking(work).await;
+        let (games, layers, client) = found.context("the search was interrupted")?;
+        let _files = self.files.lock().await;
+        self.change_history(|history| {
+            history.games = games;
+            history.layers = layers;
+            history.client = client;
+        })
+    }
+
+    /// The game in a folder that the player has chosen. `None` if there is no
+    /// game that fits this launcher.
+    pub fn game_in(&self, directory: &Path) -> Option<ShownGame> {
+        let game = self.brand.game.wanted()?.game_in(directory)?;
+        Some(ShownGame {
+            directory: game.directory,
+            name: game.name,
+            is_chosen: true,
+        })
+    }
+
+    /// The games that are still there. The first one is what the player has
+    /// chosen or else what was found first.
+    fn games(&self, settings: &Settings) -> Vec<Game> {
+        let Some(wanted) = self.brand.game.wanted() else {
+            return Vec::new();
+        };
+        let is_san_andreas = self.brand.game.start == Start::SanAndreas;
+        let usual = is_san_andreas.then(usual_directory).flatten();
+        let found = History::read(&self.history_path()).games;
+        let chosen = settings.game_directory.clone();
+        let mut games: Vec<Game> = Vec::new();
+        for folder in chosen.into_iter().chain(usual).chain(found) {
+            if !games.iter().any(|game| game.directory == folder) {
+                games.extend(WantedGame::game_in(&wanted, &folder));
+            }
+        }
+        games
+    }
+
+    fn known_layers(
+        &self,
+        presets: &[Preset],
+        settings: &Settings,
+        game: Option<&Path>,
+    ) -> Vec<Shown> {
+        let layers = self.layer_programs(settings);
+        let places = Places::new(&self.program, settings, game, &layers);
         let layers = layers::list(presets, &places.layers(), places.added_layers);
         let chosen = layers::chosen(&layers, places.layer);
         let is_chosen = |layer| chosen.is_some_and(|chosen| chosen == layer);
         let shown = layers.iter().map(|layer| layer.show(is_chosen(layer)));
-        Ok(shown.collect())
+        shown.collect()
+    }
+
+    fn client(&self) -> Option<PathBuf> {
+        let starter = self.brand.game.start.starter()?;
+        let found = History::read(&self.history_path()).client;
+        starter::client(&self.program, starter, found)
     }
 
     /// Those that were found and those that the player has added.
@@ -414,17 +478,18 @@ impl Engine {
         Ok(took.map(|took| took.as_millis().max(1) as u64))
     }
 
-    /// Signs in to a server and starts the game. `accept_unknown` is the
-    /// decision of the player to try a server that may not fit. For a game
-    /// that the launcher starts itself, this returns when the game ends.
+    /// Signs in to a server and starts the game. Without a server, the player
+    /// chooses one in the game, if the brand has a starter for that.
+    /// `accept_unknown` is the decision of the player to try a server that may
+    /// not fit. For a game that the launcher starts itself, this returns when
+    /// the game ends.
     pub async fn play(
         &self,
-        server: &str,
+        server: Option<&str>,
         accept_unknown: bool,
         on_stage: impl Fn(Stage),
     ) -> Result<()> {
-        let id = server;
-        let server = parse_id(id).context(NO_ID)?;
+        let known = server.map(|id| parse_id(id).context(NO_ID)).transpose()?;
         let _game = self.game.try_lock().map_err(|_| Code::Busy)?;
         let files = self.files.lock().await;
         let settings = self.settings()?;
@@ -432,10 +497,22 @@ impl Engine {
         play::check_nickname(nickname)?;
         let mut profile = self.signing_profile()?;
         // Whoever has no game does not have to visit the server.
-        let game = self.known_game(&settings);
+        let game = self.games(&settings).into_iter().next();
+        let game = game.map(|game| game.directory);
         let layers = self.layer_programs(&settings);
-        let places = Places::new(&self.program, &settings, game.as_deref(), &layers);
-        let prepared = play::prepare(&self.brand, &places)?;
+        let mut places = Places::new(&self.program, &settings, game.as_deref(), &layers);
+        places.client = self.client();
+        let ready = play::prepare(&self.brand, &places, &Wish { nickname, server })?;
+        let prepared = match ready {
+            Ready::Starter(command) => {
+                // The player can look at the list while the game runs.
+                drop(files);
+                return self.play_with_starter(command, server, on_stage).await;
+            }
+            Ready::Program(prepared) => Some(prepared),
+            Ready::SanAndreas => None,
+        };
+        let (id, server) = server.zip(known).context(NO_ID)?;
         on_stage(Stage::SigningIn);
         let mut hubs = self.hubs()?;
         let visited = self.visit(&mut profile, &mut hubs, id, nickname, accept_unknown);
@@ -447,7 +524,6 @@ impl Engine {
                 let language = settings.language.as_deref();
                 let visit = game_visit(&profile, server, hubs.allowed(), Some(nickname), language);
                 let visit = visit.await?;
-                // The player can look at the list while the game runs.
                 drop(files);
                 play::run(prepared, visit, Arc::new(self.clone()), on_stage).await
             }
@@ -456,6 +532,32 @@ impl Engine {
                 hubs.remember(visited.joined.hubs).await;
                 Ok(())
             }
+        }
+    }
+
+    async fn play_with_starter(
+        &self,
+        command: Command,
+        server: Option<&str>,
+        on_stage: impl Fn(Stage),
+    ) -> Result<()> {
+        let running = starter::start(command, &on_stage).await;
+        if let Some(server) = server {
+            let _files = self.files.lock().await;
+            self.remember(server, running.as_ref().err())?;
+        }
+        running?.finish().await
+    }
+
+    /// Keeps whether the server has let the player in.
+    fn remember(&self, server: &str, problem: Option<&Problem>) -> Result<()> {
+        let now = system_clock();
+        match problem {
+            None => self.change_history(|history| history.admitted(server, now)),
+            Some(problem) if problem.code == Code::Refused => {
+                self.change_history(|history| history.refused(server, &problem.detail, now))
+            }
+            Some(_) => Ok(()),
         }
     }
 
@@ -470,14 +572,7 @@ impl Engine {
     ) -> Result<Visited> {
         let server = parse_id(id).context(NO_ID)?;
         let visited = play::sign_in(profile, hubs, server, nickname).await;
-        let now = system_clock();
-        match &visited {
-            Ok(_) => self.change_history(|history| history.admitted(id, now))?,
-            Err(problem) if problem.code == Code::Refused => {
-                self.change_history(|history| history.refused(id, &problem.detail, now))?
-            }
-            Err(_) => {}
-        }
+        self.remember(id, visited.as_ref().err())?;
         let visited = visited?;
         let accept_unknown = accept_unknown || !self.has_setup;
         play::check_fit(&self.brand, &self.setup, &visited, accept_unknown)?;
@@ -553,6 +648,15 @@ impl Engine {
     fn settings_path(&self) -> PathBuf {
         self.data.join("settings.json")
     }
+}
+
+/// Whether this is the file, whatever its letters look like.
+fn ends_with(path: &Path, file: &Path) -> bool {
+    let depth = file.components().count();
+    let mut parts: Vec<_> = path.components().rev().take(depth).collect();
+    parts.reverse();
+    let mut pairs = parts.iter().zip(file.components());
+    parts.len() == depth && pairs.all(|(one, other)| one.as_os_str().eq_ignore_ascii_case(other))
 }
 
 struct Used {

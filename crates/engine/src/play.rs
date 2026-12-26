@@ -22,6 +22,7 @@ use crate::layers;
 use crate::module::start_with;
 use crate::problem::{Code, Problem, Result};
 use crate::settings::Settings;
+use crate::starter::{self, Target, Wish};
 use crate::text::clean;
 
 /// What the player waits for.
@@ -41,6 +42,8 @@ pub struct Places<'a> {
     /// The folder that was found or chosen.
     pub game: Option<&'a Path>,
     pub layer: Option<&'a Path>,
+    /// The module that a starter needs.
+    pub client: Option<PathBuf>,
     /// Programs of layers outside the usual folders.
     pub added_layers: &'a [PathBuf],
 }
@@ -56,6 +59,7 @@ impl<'a> Places<'a> {
             program,
             game,
             layer: settings.layer.as_deref(),
+            client: None,
             added_layers: layers,
         }
     }
@@ -112,10 +116,19 @@ pub struct Prepared {
     module: Option<PathBuf>,
 }
 
+/// How the game starts.
+pub enum Ready {
+    /// The library of Crustline does it.
+    SanAndreas,
+    Program(Prepared),
+    /// Another program does it, and signs in too.
+    Starter(Command),
+}
+
 /// Looks whether everything is there. For San Andreas, the library does that.
-pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
+pub fn prepare(brand: &Brand, places: &Places<'_>, wish: &Wish<'_>) -> Result<Ready> {
     match &brand.game.start {
-        Start::SanAndreas => Ok(None),
+        Start::SanAndreas => Ok(Ready::SanAndreas),
         Start::Program {
             program,
             arguments,
@@ -126,16 +139,16 @@ pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
                 Some(directory) => places.program.join(directory),
                 None => places.game.ok_or(Code::GameMissing)?.to_owned(),
             };
-            let mut command = Command::new(existing(&directory, program)?);
+            let mut command = Command::new(beside(&directory, program, Code::GameMissing)?);
             command.args(arguments).current_dir(directory);
-            Ok(Some(Prepared {
+            Ok(Ready::Program(Prepared {
                 command,
                 module: None,
             }))
         }
         Start::Layer {
-            program,
             module,
+            starter,
             environment,
             arguments,
             layers: presets,
@@ -146,7 +159,9 @@ pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
             if !layers::is_program(&layer.program) {
                 return Err(Problem::new(Code::LayerMissing, layer.program.display()));
             }
-            let game = existing(places.game.ok_or(Code::GameMissing)?, program)?;
+            let game = brand.game.wanted().zip(places.game);
+            let game = game.and_then(|(wanted, folder)| wanted.game_in(folder));
+            let game = game.ok_or(Code::GameMissing)?.program;
             let mut command = Command::new(&layer.program);
             command
                 .args(layer.arguments(arguments, &game))
@@ -154,8 +169,17 @@ pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
             if let Some(directory) = layer.program.parent() {
                 command.current_dir(directory);
             }
+            if let Some(starter) = starter {
+                let target = Target {
+                    game: &game,
+                    layer: command.as_std(),
+                    modules_variable: layer.modules_variable(),
+                };
+                let command = starter::command(brand, starter, places, &target, wish)?;
+                return Ok(Ready::Starter(command));
+            }
             let module = module.as_ref();
-            let module = module.map(|module| existing(places.program, module));
+            let module = module.map(|module| beside(places.program, module, Code::ModuleMissing));
             let mut module = module.transpose()?;
             if let Some(variable) = layer.modules_variable()
                 && let Some(directory) = module.as_deref().and_then(Path::parent)
@@ -163,13 +187,14 @@ pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
                 command.env(variable, directory);
                 module = None;
             }
-            Ok(Some(Prepared { command, module }))
+            Ok(Ready::Program(Prepared { command, module }))
         }
     }
 }
 
-fn existing(directory: &Path, file: &Path) -> Result<PathBuf> {
-    let missing = || Problem::new(Code::GameMissing, directory.join(file).display());
+/// A file that must be there. `code` says what is missing otherwise.
+pub fn beside(directory: &Path, file: &Path, code: Code) -> Result<PathBuf> {
+    let missing = || Problem::new(code, directory.join(file).display());
     file_in(directory, file).ok_or_else(missing)
 }
 
