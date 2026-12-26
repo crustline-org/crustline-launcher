@@ -92,7 +92,7 @@ flowchart LR
 - **The device check.** The launcher cannot prove the chip of the computer yet, so servers that ask for it do not let players in.
 - **Pictures and descriptions of servers.** The network does not carry them yet.
 - **A start through a real compatibility layer.** The checks use a small program in its place.
-- **The Crustline module for the game in this repository.** Until it exists, the game starts but does not join the server.
+- **The module that connects the game in this repository to servers.** It is not part of the launcher yet, so the game starts but does not join the server.
 
 ## License
 
