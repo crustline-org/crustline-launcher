@@ -9,7 +9,7 @@
 Use it as it is, put your name and colours on it, or take only the parts you like. No service of ours stands between you and your players.
 
 > [!IMPORTANT]
-> **This is an early version.** The launcher finds servers, signs in and starts games in our automatic checks. Nobody has played San Andreas through it yet. See [what is missing](#what-is-missing).
+> **This is an early version.** The launcher finds servers, signs in and starts games in our automatic checks. Nobody has played a real game through it yet. See [what is missing](#what-is-missing).
 
 ## Install it
 
@@ -21,7 +21,13 @@ Download it from the [releases](https://github.com/crustline-org/crustline-launc
 | Debian 12, Ubuntu 22.04 and newer | `…_amd64.deb` |
 | Other Linux systems | `…_amd64.AppImage`. Make it executable and open it |
 
-**The game is yours.** The launcher contains no game and downloads none. It looks for the one you have installed on your disks, and you can also choose the folder. On Linux, San Andreas needs [Wine](https://www.winehq.org).
+**The game is yours.** The launcher contains no game and no compatibility layer, and downloads neither. It looks for those you have installed on your disks, and you can also choose them in the settings.
+
+| Game | Windows | Linux |
+|---|---|---|
+| In a [compatibility layer](docs/branding.md#the-game), as set in this repository | Yes | Not yet, because the known layers are Windows programs |
+| San Andreas Multiplayer | Yes | With [Wine](https://www.winehq.org) |
+| A game with the Crustline library | Yes | Yes |
 
 ## What players get
 
@@ -81,11 +87,12 @@ flowchart LR
 ## What is missing
 
 - **Signed files and updates.** For now, install a new version over the old one.
-- **A start of the real San Andreas** through this launcher.
+- **A start of a real game** through this launcher.
 - **Encryption of the key on Linux.** There, only the permissions of the file protect it.
 - **The device check.** The launcher cannot prove the chip of the computer yet, so servers that ask for it do not let players in.
 - **Pictures and descriptions of servers.** The network does not carry them yet.
 - **A start through a real compatibility layer.** The checks use a small program in its place.
+- **The Crustline module for the game in this repository.** Until it exists, the game starts but does not join the server.
 
 ## License
 

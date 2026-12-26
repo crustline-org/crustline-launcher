@@ -23,6 +23,8 @@ pub struct History {
     /// Where the game was found. The player may have chosen another folder in
     /// the settings.
     pub game: Option<PathBuf>,
+    /// Programs of layers that were found outside the usual folders.
+    pub layers: Vec<PathBuf>,
 }
 
 /// The last answer of a server to a banned player. Only the next visit shows

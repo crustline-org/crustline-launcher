@@ -172,8 +172,7 @@ export async function showPhrase(engine: Engine): Promise<void> {
 }
 
 /** Resolves with true if something was changed. */
-export async function showSettings(engine: Engine, look: Look, player: Player): Promise<boolean> {
-  const layers = look.uses_layers ? await engine.layers() : [];
+export function showSettings(engine: Engine, look: Look, player: Player): Promise<boolean> {
   return new Promise((resolve) => {
     const { body, close } = openDialog(t("settings"), true, () => resolve(false));
     const finish = (isChanged: boolean) => {
@@ -212,9 +211,17 @@ export async function showSettings(engine: Engine, look: Look, player: Player): 
       const text = [name, note, !is_ready && t("settings.layer_gone")].filter(Boolean).join(" · ");
       return el("option", { value: program, title: program }, text);
     };
-    layer.append(...layers.map(layerOption));
-    if (layers.length === 0) layer.append(el("option", { value: "" }, t("settings.layer_none")));
-    layer.value = layers.find(({ is_chosen }) => is_chosen)?.program ?? settings.layer ?? "";
+    const findLayers = async (again: boolean) => {
+      layer.replaceChildren(el("option", { value: "" }, t("layer.searching")));
+      const layers = await engine.layers(again).catch(() => []);
+      // The player may have added one in the meantime.
+      const added = [...layer.options].filter((option) => option.value === settings.layer && option.value);
+      const isListed = layers.some(({ program }) => program === settings.layer);
+      layer.replaceChildren(...layers.map(layerOption), ...(isListed ? [] : added));
+      if (layer.length === 0) layer.append(el("option", { value: "" }, t("settings.layer_none")));
+      layer.value = settings.layer ?? layers.find(({ is_chosen }) => is_chosen)?.program ?? "";
+    };
+    if (look.uses_layers) void findLayers(false);
     layer.addEventListener("change", () => {
       settings.layer = layer.value || null;
     });
@@ -257,6 +264,7 @@ export async function showSettings(engine: Engine, look: Look, player: Player): 
             "div",
             { class: "row" },
             layer,
+            el("button", { type: "button", onclick: () => void findLayers(true) }, t("settings.find")),
             el("button", { type: "button", onclick: addLayer }, t("settings.add")),
           ),
           el("p", { class: "hint" }, t("settings.layer_hint")),

@@ -41,16 +41,22 @@ pub struct Places<'a> {
     /// The folder that was found or chosen.
     pub game: Option<&'a Path>,
     pub layer: Option<&'a Path>,
+    /// Programs of layers outside the usual folders.
     pub added_layers: &'a [PathBuf],
 }
 
 impl<'a> Places<'a> {
-    pub fn new(program: &'a Path, settings: &'a Settings, game: Option<&'a Path>) -> Self {
+    pub fn new(
+        program: &'a Path,
+        settings: &'a Settings,
+        game: Option<&'a Path>,
+        layers: &'a [PathBuf],
+    ) -> Self {
         Self {
             program,
             game,
             layer: settings.layer.as_deref(),
-            added_layers: &settings.added_layers,
+            added_layers: layers,
         }
     }
 

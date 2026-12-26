@@ -33,6 +33,7 @@
   "fit.no": "Not compatible with your game",
   "fit.unknown": "Compatibility not known",
   "fit.unknown_text": "The server or the launcher does not say enough. You can try it.",
+  "layer.searching": "Looking for compatibility layers…",
   "layer.found": "Compatibility layer is ready",
   "layer.missing": "No compatibility layer",
   "layer.missing_text": "Choose one in the settings.",

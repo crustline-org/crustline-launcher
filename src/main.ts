@@ -63,7 +63,8 @@ class Launcher {
   private list: ServerList | null = null;
   private wishes = { ...NO_WISHES };
   private selected: string | null = null;
-  private layers: Layer[] = [];
+  /** `undefined` while they are looked for. */
+  private layers: Layer[] | undefined;
   /** The folder of the game, `null` without one, `undefined` while it is looked for. */
   private game: string | null | undefined;
   private isLoading = false;
@@ -109,7 +110,6 @@ class Launcher {
 
   private async reloadPlayer() {
     this.player = await this.engine.player();
-    if (this.look.uses_layers) this.layers = await this.engine.layers();
     this.setLanguage();
     this.draw();
     await this.findGame();
@@ -118,6 +118,9 @@ class Launcher {
   private async findGame() {
     if (!this.look.asks_for_game) return;
     this.game = await this.engine.findGame(false).catch(() => null);
+    this.drawCard();
+    if (!this.look.uses_layers) return;
+    this.layers = await this.engine.layers(false).catch(() => []);
     this.drawCard();
   }
 
@@ -413,10 +416,12 @@ class Launcher {
       no: () => check("bad", t("fit.no"), server.reasons.join("; ")),
       unknown: () => check("open", t("fit.unknown"), t("fit.unknown_text")),
     };
-    const layer = this.layers.find(({ is_chosen }) => is_chosen);
-    const layerLine = layer?.is_ready
-      ? check("good", t("layer.found"), layer.name)
-      : check("bad", t("layer.missing"), t("layer.missing_text"));
+    const layer = this.layers?.find(({ is_chosen }) => is_chosen);
+    const layerLine = !this.layers
+      ? check("open", t("layer.searching"), "")
+      : layer?.is_ready
+        ? check("good", t("layer.found"), layer.name)
+        : check("bad", t("layer.missing"), t("layer.missing_text"));
     const gameLine =
       this.game === undefined
         ? check("open", t("game.searching"), "")
@@ -459,7 +464,6 @@ class Launcher {
     this.isLoading = true;
     app.classList.add("loading");
     try {
-      if (this.look.uses_layers) this.layers = await this.engine.layers();
       this.list = await this.engine.servers();
     } catch (error) {
       this.list = { servers: this.servers, asked: 0, problem: toProblem(error) };

@@ -1,7 +1,9 @@
-//! Finds the game that the player has installed. The launcher brings none.
+//! Finds the game and the layers that the player has installed. The launcher
+//! brings none.
 
 use std::collections::VecDeque;
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -36,25 +38,56 @@ pub fn file_in(directory: &Path, file: &Path) -> Option<PathBuf> {
 
 /// Looks through the disks of this computer for a folder with this file.
 pub fn search(file: &Path) -> Option<PathBuf> {
-    search_in(roots(), file, PATIENCE)
+    let mut found = None;
+    look_around(roots(), &[file], PATIENCE, |folder, _| {
+        found = Some(folder.to_owned());
+        ControlFlow::Break(())
+    });
+    found
 }
 
-/// The folders near the top of `roots` come first, because games are rarely
-/// deep, and the likely places come before whole disks.
-fn search_in(roots: Vec<PathBuf>, file: &Path, patience: Duration) -> Option<PathBuf> {
+/// Looks for all copies of these files, for example of different layers.
+pub fn search_all(files: &[&Path]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    look_around(roots(), files, PATIENCE, |folder, file| {
+        // Whole disks contain the likely places once more.
+        found.extend(file_in(folder, file).filter(|path| !found.contains(path)));
+        ControlFlow::Continue(())
+    });
+    found
+}
+
+/// Reports each folder with one of the files. The folders near the top of
+/// `roots` come first, because games are rarely deep, and the likely places
+/// come before whole disks.
+fn look_around(
+    roots: Vec<PathBuf>,
+    files: &[&Path],
+    patience: Duration,
+    mut report: impl FnMut(&Path, &Path) -> ControlFlow<()>,
+) {
     let end = Instant::now() + patience;
-    let first = file.components().next()?.as_os_str().to_str()?;
+    let firsts = files.iter().filter_map(|file| {
+        let first = file.components().next()?.as_os_str().to_str()?;
+        Some((first, *file))
+    });
+    let firsts: Vec<_> = firsts.collect();
     for root in roots {
         let mut waiting = VecDeque::from([(root, 0)]);
         while let Some((directory, depth)) = waiting.pop_front() {
             if Instant::now() > end {
-                return None;
+                return;
             }
             // Many folders belong to others and cannot be read.
             for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
                 let name = entry.file_name();
-                if name.eq_ignore_ascii_case(first) && file_in(&directory, file).is_some() {
-                    return Some(directory);
+                for (first, file) in &firsts {
+                    if name.eq_ignore_ascii_case(first)
+                        && file_in(&directory, file).is_some()
+                        && report(&directory, file).is_break()
+                    {
+                        return;
+                    }
                 }
                 // A link is no folder here, so there are no circles.
                 let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
@@ -69,7 +102,6 @@ fn search_in(roots: Vec<PathBuf>, file: &Path, patience: Duration) -> Option<Pat
             }
         }
     }
-    None
 }
 
 fn variable(name: &str) -> Option<PathBuf> {
@@ -150,20 +182,25 @@ mod tests {
             fs::write(&path, "").unwrap();
         };
         let search = |file: &str, patience| {
-            let found = search_in(vec![disk.path().into()], Path::new(file), patience)?;
-            let found = found.strip_prefix(disk.path()).unwrap();
-            Some(found.to_string_lossy().replace('\\', "/"))
+            let mut found = Vec::new();
+            let roots = vec![disk.path().into()];
+            look_around(roots, &[Path::new(file)], patience, |folder, _| {
+                let folder = folder.strip_prefix(disk.path()).unwrap();
+                found.push(folder.to_string_lossy().replace('\\', "/"));
+                ControlFlow::Continue(())
+            });
+            found
         };
         put("Windows/title.exe");
         put(".cache/title.exe");
-        assert_eq!(search("title.exe", PATIENCE), None);
+        assert!(search("title.exe", PATIENCE).is_empty());
         put("Program Files/Publisher/Title/TITLE.EXE");
         put("Tools/bin/other.txt");
         put("Old/copy/of/the/Title/title.exe");
-        let expected = Some("Program Files/Publisher/Title".into());
+        let expected = ["Program Files/Publisher/Title", "Old/copy/of/the/Title"];
         assert_eq!(search("title.exe", PATIENCE), expected);
         put("Other/bin/start.exe");
-        assert_eq!(search("bin/start.exe", PATIENCE), Some("Other".into()));
-        assert_eq!(search("title.exe", Duration::ZERO), None);
+        assert_eq!(search("bin/start.exe", PATIENCE), ["Other"]);
+        assert!(search("title.exe", Duration::ZERO).is_empty());
     }
 }

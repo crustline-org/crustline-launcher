@@ -2,10 +2,7 @@
   "$schema": "../docs/brand.schema.json",
   "name": "Crustline",
   "id": "online.crustline.launcher",
-  "tagline": {
-    "en": "Find a server and play",
-    "ru": "Найди сервер и играй"
-  },
+  "tagline": { "en": "Find a server and play", "ru": "Найди сервер и играй" },
   "logo": "logo.png",
   "background": null,
   "colors": {},
@@ -16,7 +13,54 @@
   "hubs": [],
   "servers": [],
   "game": {
-    "id": "mp.open",
-    "start": { "kind": "san-andreas" }
+    "id": "online.crustline.gta6",
+    "start": {
+      "kind": "layer",
+      "program": "game_scarlett_master.exe",
+      "arguments": ["run", "{game}", "--execute"],
+      "layers": [
+        {
+          "name": "VODKA",
+          "note": "NVIDIA",
+          "program": "VODKA/vodka.exe",
+          "arguments": ["run", "{game}", "--console", "series-x", "--execute"],
+          "environment": { "LARP_NO_MODS": "0" },
+          "modules_variable": "LARP_MODS_DIR"
+        },
+        {
+          "name": "LARP More Better",
+          "program": "LarpMoreBetter/bin/larp.exe",
+          "unpacked": true,
+          "with": "bin/version.json",
+          "arguments": ["run", "{game}", "--execute", "--config", "{home}/lmb.toml"],
+          "environment": {
+            "LARP_NO_MODS": "1",
+            "VISE_XINPUT_NO_BOOTSTRAP": "1",
+            "VISE_DISABLE_BOOTSTRAP": "1",
+            "LARP_DATA_DIR": "{home}/data"
+          }
+        },
+        {
+          "name": "LARP",
+          "program": "larp/bin/larp.exe",
+          "unpacked": true,
+          "arguments": ["run", "{game}", "--execute"],
+          "environment": { "LARP_NO_MODS": "1" }
+        },
+        {
+          "name": "LARP",
+          "program": "larp/larp.exe",
+          "unpacked": true,
+          "arguments": ["run", "{game}", "--execute"],
+          "environment": { "LARP_NO_MODS": "1" }
+        },
+        {
+          "name": "VIctory",
+          "program": "VIctory/victory.exe",
+          "unpacked": true,
+          "arguments": ["run", "{game}", "--execute"]
+        }
+      ]
+    }
   }
 }

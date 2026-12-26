@@ -287,7 +287,7 @@ async fn a_game_starts_in_the_layer_that_the_player_has_chosen() {
     settings.added_layers = vec![layer.clone()];
     settings.game_directory = Some(world.game(""));
     engine.change_settings(&settings).await.unwrap();
-    let layers = engine.layers().await.unwrap();
+    let layers = engine.layers(false).await.unwrap();
     assert_eq!((layers.len(), layers[0].name.as_str()), (1, "Layer"));
     assert!(layers[0].is_chosen && layers[0].is_ready);
 

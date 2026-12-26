@@ -80,7 +80,8 @@ export interface Engine {
   changeSettings(settings: Settings): Promise<void>;
   /** The folder of the game. Looks through the disks if it is not known or `again`. */
   findGame(again: boolean): Promise<string | null>;
-  layers(): Promise<Layer[]>;
+  /** Looks through the disks if none is known or `again`. */
+  layers(again: boolean): Promise<Layer[]>;
   servers(): Promise<ServerList>;
   setFavourite(server: string, isFavourite: boolean): Promise<void>;
   /** In milliseconds, or `null` if the server does not answer. */
@@ -99,7 +100,7 @@ const real: Engine = {
   phrase: () => invoke("phrase"),
   changeSettings: (settings) => invoke("change_settings", { settings }),
   findGame: (again) => invoke("find_game", { again }),
-  layers: () => invoke("layers"),
+  layers: (again) => invoke("layers", { again }),
   servers: () => invoke("servers"),
   setFavourite: (server, isFavourite) => invoke("set_favourite", { server, isFavourite }),
   ping: (server) => invoke("ping", { server }),

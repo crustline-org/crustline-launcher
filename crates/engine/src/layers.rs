@@ -140,13 +140,26 @@ impl Layer {
 }
 
 impl Preset {
-    fn fits(&self, program: &Path) -> bool {
+    pub fn fits(&self, program: &Path) -> bool {
         let same_name = match (self.program.file_name(), program.file_name()) {
             (Some(own), Some(other)) => own.eq_ignore_ascii_case(other),
             _ => false,
         };
         let with = self.with.as_ref();
         same_name && with.is_none_or(|file| self.home(program).join(file).is_file())
+    }
+
+    /// What to look for outside the usual folders. People unpack a layer into
+    /// folders of any name.
+    pub fn inner_path(&self) -> &Path {
+        let mut parts = self.program.components();
+        parts.next();
+        let inner = parts.as_path();
+        if inner.as_os_str().is_empty() {
+            &self.program
+        } else {
+            inner
+        }
     }
 
     fn home(&self, program: &Path) -> PathBuf {

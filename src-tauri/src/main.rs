@@ -76,8 +76,8 @@ async fn find_game(launcher: State<'_, Launcher>, again: bool) -> Result<Option<
 }
 
 #[tauri::command]
-async fn layers(launcher: State<'_, Launcher>) -> Result<Vec<Layer>> {
-    launcher.engine()?.layers().await
+async fn layers(launcher: State<'_, Launcher>, again: bool) -> Result<Vec<Layer>> {
+    launcher.engine()?.layers(again).await
 }
 
 #[tauri::command]
