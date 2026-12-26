@@ -37,6 +37,7 @@ Download it from the [releases](https://github.com/crustline-org/crustline-launc
 - **A list that nobody can switch off.** It comes from several independent Hubs. Servers that the player knows work even if all Hubs are gone.
 - **Favourites, recent servers and bans** at hand, and filters by language, mode and compatibility.
 - **Clear answers.** A ban shows its reason. A server that needs another version of the game says so before the start.
+- **The same list inside the game.** A game with the Crustline library can show these servers in the player's language and move to another one without a new start.
 
 ## What you get
 

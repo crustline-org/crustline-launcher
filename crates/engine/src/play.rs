@@ -1,13 +1,13 @@
 //! Signs in and starts the game.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Context;
 use crustline_client::device::DeviceRequired;
-use crustline_client::helper::VARIABLE;
+use crustline_client::helper::{Guide, Helper, VARIABLE, Visit};
 use crustline_client::hubs::Hubs;
 use crustline_client::join::{Impostor, Refusal};
-use crustline_client::launch;
 use crustline_client::play::{self, Ticket};
 use crustline_client::profile::Profile;
 use crustline_client::visit::{Visited, visit};
@@ -190,16 +190,14 @@ pub async fn start_san_andreas(visited: &Visited, hubs: &Hubs, game: Option<&Pat
 }
 
 /// Runs a game that contains the Crustline library until it ends.
+/// `guide` lets the game show the list of servers and move to another one.
 pub async fn run(
     prepared: Prepared,
-    profile: &Profile,
-    hubs: &Hubs,
-    server: SubjectId,
-    nickname: &str,
+    visit: Visit,
+    guide: Arc<dyn Guide>,
     on_stage: impl Fn(Stage),
 ) -> Result<()> {
-    let helper = launch::helper(profile, server, hubs.allowed(), Some(nickname)).await?;
-    let session = helper.start().await?;
+    let session = Helper::new(visit).with_guide(guide).start().await?;
     let Prepared {
         mut command,
         module,
