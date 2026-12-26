@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::game::join;
+
 pub type Environment = BTreeMap<String, String>;
 
 /// A layer that players may have, as the owner describes it in `brand.json`.
@@ -170,7 +172,7 @@ impl Preset {
     /// Its programs in this folder.
     fn find_in(&self, folder: &Path) -> Vec<PathBuf> {
         if !self.unpacked {
-            return vec![folder.join(&self.program)];
+            return vec![join(folder, &self.program)];
         }
         let mut parts = self.program.components();
         let Some(first) = parts.next() else {
@@ -181,7 +183,7 @@ impl Preset {
         // An archive is often unpacked into a folder of the same name.
         let inner = outer.iter().flat_map(|outer| folders_named(outer, &start));
         let homes: Vec<_> = outer.iter().cloned().chain(inner).collect();
-        homes.iter().map(|home| home.join(rest)).collect()
+        homes.iter().map(|home| join(home, rest)).collect()
     }
 }
 

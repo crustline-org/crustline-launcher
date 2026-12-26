@@ -104,10 +104,16 @@ fn described(directory: &Path, description: &Path) -> Option<(Option<String>, Pa
     Some((name.map(clean), program))
 }
 
+/// Paths of the brand have the signs of Linux, and not every program for
+/// Windows can read them.
+pub fn join(directory: &Path, file: &Path) -> PathBuf {
+    directory.join(file).components().collect()
+}
+
 /// The file in this folder. Windows does not care about capital letters, so a
 /// game copied to Linux can have others.
 pub fn file_in(directory: &Path, file: &Path) -> Option<PathBuf> {
-    let exact = directory.join(file);
+    let exact = join(directory, file);
     if exact.is_file() {
         return Some(exact);
     }
