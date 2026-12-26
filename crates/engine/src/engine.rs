@@ -1,18 +1,22 @@
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result as AnyResult};
 use crustline_client::catalog::Catalog;
 use crustline_client::gather::Question;
+use crustline_client::helper::{Banned, Guide, Later, Listed, Visit};
 use crustline_client::hub_list::HubList;
 use crustline_client::hubs::{Found, HubChoice, Hubs};
-use crustline_client::launch::read_setup;
+use crustline_client::launch::{game_visit, read_setup};
 use crustline_client::play::{usual_directory, usual_nickname};
 use crustline_client::profile::Profile;
+use crustline_client::visit::Visited;
 use crustline_core::compat::Setup;
 use crustline_core::phrase::Entropy;
-use crustline_core::record::Network;
+use crustline_core::record::{Network, SubjectId};
 use crustline_net::outgoing::resolve;
 use crustline_net::{random, system_clock};
 use serde::Serialize;
@@ -28,7 +32,7 @@ use crate::layers::{self, Preset, Shown};
 use crate::play::{self, Places, Stage};
 use crate::problem::{Code, Problem, Result};
 use crate::protection;
-use crate::servers::{self, List, sign_in_address};
+use crate::servers::{self, Fit, List, sign_in_address};
 use crate::settings::Settings;
 
 /// How many Hubs are asked, as in the terminal program.
@@ -37,8 +41,19 @@ const HUBS: usize = 3;
 const NO_ID: &str = "this is not a ServerID";
 const PING_PATIENCE: Duration = Duration::from_secs(3);
 
-/// A launcher with its brand and its player.
-pub struct Engine {
+/// A launcher with its brand and its player. A copy is the same launcher.
+#[derive(Clone)]
+pub struct Engine(Arc<Parts>);
+
+impl Deref for Engine {
+    type Target = Parts;
+
+    fn deref(&self) -> &Parts {
+        &self.0
+    }
+}
+
+pub struct Parts {
     brand: Brand,
     look: Look,
     setup: Setup,
@@ -79,7 +94,7 @@ impl Engine {
         let data = data.join(&brand.id);
         std::fs::create_dir_all(&data)
             .with_context(|| format!("cannot create {}", data.display()))?;
-        Ok(Self {
+        Ok(Self(Arc::new(Parts {
             brand,
             look,
             setup,
@@ -89,7 +104,7 @@ impl Engine {
             files: Mutex::default(),
             addresses: Mutex::default(),
             game: Mutex::default(),
-        })
+        })))
     }
 
     pub fn look(&self) -> &Look {
@@ -317,7 +332,38 @@ impl Engine {
         let prepared = play::prepare(&self.brand, &places)?;
         on_stage(Stage::SigningIn);
         let mut hubs = self.hubs()?;
-        let visited = play::sign_in(&mut profile, &mut hubs, server, nickname).await;
+        let visited = self.visit(&mut profile, &mut hubs, id, nickname, accept_unknown);
+        let visited = visited.await?;
+        on_stage(Stage::Starting);
+        match prepared {
+            Some(prepared) => {
+                hubs.remember(visited.joined.hubs).await;
+                let language = settings.language.as_deref();
+                let visit = game_visit(&profile, server, hubs.allowed(), Some(nickname), language);
+                let visit = visit.await?;
+                // The player can look at the list while the game runs.
+                drop(files);
+                play::run(prepared, visit, Arc::new(self.clone()), on_stage).await
+            }
+            None => {
+                play::start_san_andreas(&visited, &hubs, game.as_deref()).await?;
+                hubs.remember(visited.joined.hubs).await;
+                Ok(())
+            }
+        }
+    }
+
+    /// Signs in, remembers how it went, and refuses a game that does not fit.
+    async fn visit(
+        &self,
+        profile: &mut Profile,
+        hubs: &mut Hubs,
+        id: &str,
+        nickname: &str,
+        accept_unknown: bool,
+    ) -> Result<Visited> {
+        let server = parse_id(id).context(NO_ID)?;
+        let visited = play::sign_in(profile, hubs, server, nickname).await;
         let now = system_clock();
         match &visited {
             Ok(_) => self.change_history(|history| history.admitted(id, now))?,
@@ -329,20 +375,25 @@ impl Engine {
         let visited = visited?;
         let accept_unknown = accept_unknown || !self.has_setup;
         play::check_fit(&self.brand, &self.setup, &visited, accept_unknown)?;
-        on_stage(Stage::Starting);
-        match prepared {
-            Some(prepared) => {
-                hubs.remember(visited.joined.hubs).await;
-                // The player can look at the list while the game runs.
-                drop(files);
-                play::run(prepared, &profile, &hubs, server, nickname, on_stage).await
-            }
-            None => {
-                play::start_san_andreas(&visited, &hubs, game.as_deref()).await?;
-                hubs.remember(visited.joined.hubs).await;
-                Ok(())
-            }
-        }
+        Ok(visited)
+    }
+
+    /// For a game that moves to another server. It follows the rules of
+    /// [`Self::play`], and nobody is there to accept a server that may not fit.
+    async fn visit_from_game(&self, server: SubjectId) -> Result<Visit> {
+        let id = hex::encode(server.0);
+        let _files = self.files.lock().await;
+        let settings = self.settings()?;
+        let nickname = &settings.nickname;
+        play::check_nickname(nickname)?;
+        let mut profile = self.profile()?;
+        let mut hubs = self.hubs()?;
+        let visited = self.visit(&mut profile, &mut hubs, &id, nickname, false);
+        let visited = visited.await?;
+        hubs.remember(visited.joined.hubs).await;
+        let language = settings.language.as_deref();
+        let visit = game_visit(&profile, server, hubs.allowed(), Some(nickname), language);
+        Ok(visit.await?)
     }
 
     fn network(&self) -> Result<Network> {
@@ -404,4 +455,43 @@ fn addresses(profile: Option<&Profile>, found: &Found) -> HashMap<String, (Strin
     known
         .filter_map(|(id, endpoints)| Some((hex::encode(id.0), sign_in_address(&endpoints)?)))
         .collect()
+}
+
+/// A game that the launcher has started may show the list and change the
+/// server. It gets what the window gets, and no more.
+impl Guide for Engine {
+    fn servers(&self) -> Later<'_, Vec<Listed>> {
+        Box::pin(async move {
+            let list = self.servers().await?;
+            Ok(list.servers.into_iter().map(listed).collect())
+        })
+    }
+
+    fn visit(&self, server: SubjectId) -> Later<'_, Visit> {
+        Box::pin(async move { Ok(self.visit_from_game(server).await?) })
+    }
+}
+
+fn listed(server: servers::Server) -> Listed {
+    Listed {
+        server_id: server.id,
+        name: server.name,
+        players: server.players,
+        max_players: server.max_players,
+        languages: server.languages,
+        mode: server.mode,
+        fit: match server.fit {
+            Fit::Yes => "yes",
+            Fit::No => "no",
+            Fit::Unknown => "unknown",
+        },
+        reasons: server.reasons,
+        // The launcher knows only what the server said, not when it ends.
+        ban: server.ban.map(|ban| Banned {
+            reason: ban.text,
+            expires: None,
+        }),
+        is_favourite: server.is_favourite,
+        is_current: false,
+    }
 }

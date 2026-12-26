@@ -154,6 +154,7 @@ impl World {
 async fn choose_nickname(engine: &Engine) {
     let settings = Settings {
         nickname: "Alex_Rivers".into(),
+        language: Some("ru".into()),
         ..Settings::default()
     };
     engine.change_settings(&settings).await.unwrap();
@@ -177,7 +178,13 @@ async fn a_new_player_finds_a_server_and_plays_there_later_without_a_hub() {
     let script = r#"
         pwd > folder; echo "$@" > arguments
         address=${CRUSTLINE_SESSION%%/*}; secret=${CRUSTLINE_SESSION#*/}
-        curl --silent --fail -H "Authorization: Bearer $secret" "http://$address/game/v1/info" > about
+        ask() { curl --silent -H "Authorization: Bearer $secret" "$@"; }
+        ask --fail "http://$address/game/v1/info" > about
+        ask --fail "http://$address/game/v1/servers" > servers
+        id=$(sed 's/.*"server_id":"\([0-9a-f]*\)".*/\1/' about)
+        ask --json "{\"server_id\":\"$id\"}" "http://$address/game/v1/choose" > moved
+        other=$(printf %064d 0)
+        ask --json "{\"server_id\":\"$other\"}" "http://$address/game/v1/choose" > refused
     "#;
     let mut world = World::start(script);
     let engine = world.engine();
@@ -220,6 +227,23 @@ async fn a_new_player_finds_a_server_and_plays_there_later_without_a_hub() {
     let about: Value = serde_json::from_slice(&fs::read(world.game("about")).unwrap()).unwrap();
     assert_eq!(about["nickname"], "Alex_Rivers");
     assert_eq!(about["server_id"], world.server);
+    assert_eq!(about["language"], "ru");
+    // The game sees the list of the launcher and can move inside it only.
+    let read = |file: &str| -> Value {
+        serde_json::from_slice(&fs::read(world.game(file)).unwrap()).unwrap()
+    };
+    let servers = read("servers");
+    let [listed] = servers["servers"].as_array().unwrap().as_slice() else {
+        panic!("{servers}");
+    };
+    assert_eq!(listed["server_id"], world.server);
+    assert_eq!(listed["name"], "Driftline Roleplay");
+    assert_eq!(
+        (&listed["is_current"], &listed["is_favourite"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(read("moved"), about);
+    assert_eq!(read("refused")["error"], "refused");
 
     world.hub.stop();
     let list = engine.servers().await.unwrap();
