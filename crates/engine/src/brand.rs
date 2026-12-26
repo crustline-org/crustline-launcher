@@ -40,6 +40,8 @@ pub struct Brand {
     pub logo: Option<PathBuf>,
     #[serde(default)]
     pub background: Option<PathBuf>,
+    #[serde(default)]
+    pub theme: Theme,
     /// Replaces the colours of the interface by their names.
     #[serde(default)]
     pub colors: BTreeMap<String, String>,
@@ -57,6 +59,16 @@ pub struct Brand {
     /// Only for tests in a local network.
     #[serde(default, deserialize_with = "parsed")]
     pub allow_networks: Vec<AddressRange>,
+}
+
+/// The colours to start from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Blue,
+    Light,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +147,7 @@ pub struct Look {
     /// Pictures as `data:` addresses, so that the interface needs no files.
     pub logo: Option<String>,
     pub background: Option<String>,
+    pub theme: Theme,
     pub colors: BTreeMap<String, String>,
     pub links: Vec<Link>,
     pub is_configured: bool,
@@ -238,6 +251,7 @@ impl Brand {
             tagline: self.tagline.clone(),
             logo: picture(&self.logo)?,
             background: picture(&self.background)?,
+            theme: self.theme,
             colors: self.colors.clone(),
             links: self.links.clone(),
             is_configured: self.network.is_some(),

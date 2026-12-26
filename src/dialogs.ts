@@ -19,24 +19,34 @@ export function problemView(problem: Problem): HTMLElement {
   );
 }
 
-/** A modal window. `close` removes it. */
+/**
+ * A dialog over everything but the title bar, so that the window can always be
+ * moved and closed. `close` removes it.
+ */
 export function openDialog(title: string, canCancel: boolean, onCancel = () => {}) {
   const body = el("div", { class: "dialog-body" });
   const heading = el("h2", { id: "dialog-title" }, title);
-  const dialog = el("dialog", { "aria-labelledby": "dialog-title" }, heading, body);
-  dialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    if (canCancel) {
-      close();
-      onCancel();
-    }
-  });
-  const close = () => {
-    dialog.close();
-    dialog.remove();
+  const dialog = el("dialog", { "aria-labelledby": "dialog-title", "aria-modal": "true" }, heading, body);
+  const overlay = el("div", { class: "overlay" }, dialog);
+  const behind = [...document.querySelectorAll<HTMLElement>(".body, .overlay")].filter((element) => !element.inert);
+  const focused = document.activeElement;
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !canCancel || overlay.inert) return;
+    // The dialog behind this one stays open.
+    event.stopImmediatePropagation();
+    close();
+    onCancel();
   };
-  document.body.append(dialog);
-  dialog.showModal();
+  const close = () => {
+    document.removeEventListener("keydown", onKey, true);
+    overlay.remove();
+    for (const element of behind) element.inert = false;
+    if (focused instanceof HTMLElement) focused.focus();
+  };
+  for (const element of behind) element.inert = true;
+  document.addEventListener("keydown", onKey, true);
+  document.body.append(overlay);
+  dialog.show();
   return { body, heading, close };
 }
 

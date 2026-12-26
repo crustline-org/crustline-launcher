@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result as AnyResult};
 use crustline_client::catalog::Catalog;
@@ -11,21 +13,28 @@ use crustline_client::profile::Profile;
 use crustline_core::compat::Setup;
 use crustline_core::phrase::Entropy;
 use crustline_core::record::Network;
-use crustline_net::random;
+use crustline_net::outgoing::resolve;
+use crustline_net::{random, system_clock};
 use serde::Serialize;
+use tokio::net::TcpStream;
 use tokio::sync::Mutex;
+use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 use crate::brand::{Brand, Look, Start, parse_id};
+use crate::history::History;
 use crate::layers::{self, Shown};
 use crate::play::{self, Places, Stage};
 use crate::problem::{Code, Problem, Result};
 use crate::protection;
-use crate::servers::{self, List};
+use crate::servers::{self, List, sign_in_address};
 use crate::settings::Settings;
 
 /// How many Hubs are asked, as in the terminal program.
 const HUBS: usize = 3;
+
+const NO_ID: &str = "this is not a ServerID";
+const PING_PATIENCE: Duration = Duration::from_secs(3);
 
 /// A launcher with its brand and its player.
 pub struct Engine {
@@ -40,6 +49,8 @@ pub struct Engine {
     data: PathBuf,
     /// Held while the files of the player are in use.
     files: Mutex<()>,
+    /// Where the servers of the last list are, by their ServerIDs.
+    addresses: Mutex<HashMap<String, (String, u16)>>,
     /// Held while a game is started or runs.
     game: Mutex<()>,
 }
@@ -75,6 +86,7 @@ impl Engine {
             program: program.into(),
             data,
             files: Mutex::default(),
+            addresses: Mutex::default(),
             game: Mutex::default(),
         })
     }
@@ -171,7 +183,10 @@ impl Engine {
                 (nothing, Some(Problem::from_error(Code::NoHub, &error)))
             }
         };
-        let servers = servers::list(&self.brand, &self.setup, profile.as_ref(), &found);
+        let history = History::read(&self.history_path());
+        let profile = profile.as_ref();
+        let servers = servers::list(&self.brand, &self.setup, profile, &history, &found);
+        *self.addresses.lock().await = addresses(profile, &found);
         if problem.is_none() {
             hubs.remember(Vec::new()).await;
         }
@@ -180,6 +195,31 @@ impl Engine {
             asked: found.asked,
             problem,
         })
+    }
+
+    pub async fn set_favourite(&self, server: &str, is_favourite: bool) -> Result<()> {
+        parse_id(server).context(NO_ID)?;
+        let _files = self.files.lock().await;
+        self.change_history(|history| history.set_favourite(server, is_favourite))
+    }
+
+    /// How long a server of the last list takes to answer, in milliseconds.
+    /// `None` if it does not. The server sees the address of the player.
+    pub async fn ping(&self, server: &str) -> Result<Option<u64>> {
+        let address = self.addresses.lock().await.get(server).cloned();
+        let Some((host, port)) = address else {
+            return Ok(None);
+        };
+        let answer = async {
+            let addresses = resolve(&host, port, &self.brand.allow_networks).await?;
+            let start = Instant::now();
+            // The operating system answers, so a busy node does not matter.
+            TcpStream::connect(addresses.as_slice()).await?;
+            anyhow::Ok(start.elapsed())
+        };
+        let took = timeout(PING_PATIENCE, answer).await;
+        let took = took.ok().and_then(Result::ok);
+        Ok(took.map(|took| took.as_millis().max(1) as u64))
     }
 
     /// Signs in to a server and starts the game. `accept_unknown` is the
@@ -191,7 +231,8 @@ impl Engine {
         accept_unknown: bool,
         on_stage: impl Fn(Stage),
     ) -> Result<()> {
-        let server = parse_id(server).context("this is not a ServerID")?;
+        let id = server;
+        let server = parse_id(id).context(NO_ID)?;
         let _game = self.game.try_lock().map_err(|_| Code::Busy)?;
         let files = self.files.lock().await;
         let settings = self.settings()?;
@@ -203,7 +244,16 @@ impl Engine {
         let prepared = play::prepare(&self.brand, &places)?;
         on_stage(Stage::SigningIn);
         let mut hubs = self.hubs()?;
-        let visited = play::sign_in(&mut profile, &mut hubs, server, nickname).await?;
+        let visited = play::sign_in(&mut profile, &mut hubs, server, nickname).await;
+        let now = system_clock();
+        match &visited {
+            Ok(_) => self.change_history(|history| history.admitted(id, now))?,
+            Err(problem) if problem.code == Code::Refused => {
+                self.change_history(|history| history.refused(id, &problem.detail, now))?
+            }
+            Err(_) => {}
+        }
+        let visited = visited?;
         let accept_unknown = accept_unknown || !self.has_setup;
         play::check_fit(&self.brand, &self.setup, &visited, accept_unknown)?;
         on_stage(Stage::Starting);
@@ -252,6 +302,17 @@ impl Engine {
         Ok(Settings::read(&self.settings_path())?)
     }
 
+    fn change_history(&self, change: impl FnOnce(&mut History)) -> Result<()> {
+        let path = self.history_path();
+        let mut history = History::read(&path);
+        change(&mut history);
+        Ok(history.write(&path)?)
+    }
+
+    fn history_path(&self) -> PathBuf {
+        self.data.join("history.json")
+    }
+
     fn profile_path(&self) -> PathBuf {
         self.data.join("player.profile")
     }
@@ -259,4 +320,16 @@ impl Engine {
     fn settings_path(&self) -> PathBuf {
         self.data.join("settings.json")
     }
+}
+
+/// The addresses from the Hubs, and otherwise those from the last visit.
+fn addresses(profile: Option<&Profile>, found: &Found) -> HashMap<String, (String, u16)> {
+    let saved = profile.iter().flat_map(|profile| profile.servers());
+    let saved = saved.map(|(id, server)| (id, server.endpoints()));
+    let listed = found.catalog.servers.iter();
+    let listed = listed.map(|server| (server.id, server.announcement.endpoints.clone()));
+    let known = saved.chain(listed);
+    known
+        .filter_map(|(id, endpoints)| Some((hex::encode(id.0), sign_in_address(&endpoints)?)))
+        .collect()
 }

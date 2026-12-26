@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use crustline_client::catalog;
 use crustline_client::hubs::Found;
 use crustline_client::profile::Profile;
-use crustline_core::announcement::Announcement;
+use crustline_core::announcement::{Announcement, Endpoint, Purpose, Transport};
 use crustline_core::compat::{Descriptor, Setup, Verdict, compare};
 use crustline_core::record::SubjectId;
 use serde::Serialize;
 
 use crate::brand::Brand;
+use crate::history::{Ban, History};
 use crate::problem::Problem;
 use crate::text::clean;
 
@@ -23,7 +24,8 @@ pub struct List {
     pub problem: Option<Problem>,
 }
 
-/// Everything but `id`, `hubs`, `is_saved` and `fit` is the word of the server.
+/// `name`, `players`, `max_players`, `languages`, `mode` and the text of a ban
+/// are the word of the server.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Server {
     pub id: String,
@@ -36,6 +38,14 @@ pub struct Server {
     /// The player has joined before, so the server can be reached without a
     /// Hub.
     pub is_saved: bool,
+    /// Codes such as `en`.
+    pub languages: Vec<String>,
+    /// How it is played, such as `Roleplay`.
+    pub mode: Option<String>,
+    pub is_favourite: bool,
+    /// When the player was there last, in Unix milliseconds.
+    pub played: Option<u64>,
+    pub ban: Option<Ban>,
     pub fit: Fit,
     /// Why the game does not fit.
     pub reasons: Vec<String>,
@@ -50,7 +60,13 @@ pub enum Fit {
 }
 
 /// Puts what the Hubs returned and what is saved into one list.
-pub fn list(brand: &Brand, setup: &Setup, profile: Option<&Profile>, found: &Found) -> Vec<Server> {
+pub fn list(
+    brand: &Brand,
+    setup: &Setup,
+    profile: Option<&Profile>,
+    history: &History,
+    found: &Found,
+) -> Vec<Server> {
     let is_wanted = |id: SubjectId, game: &str| {
         game == brand.game.id && (brand.servers.is_empty() || brand.servers.contains(&id))
     };
@@ -76,7 +92,23 @@ pub fn list(brand: &Brand, setup: &Setup, profile: Option<&Profile>, found: &Fou
         let players = server.players.map_or((1, 0), |players| (0, players));
         (place, players.0, std::cmp::Reverse(players.1))
     });
-    servers.into_iter().map(|(_, server)| server).collect()
+    let mut servers: Vec<_> = servers.into_iter().map(|(_, server)| server).collect();
+    for server in &mut servers {
+        server.is_favourite = history.favourites.contains(&server.id);
+        server.played = history.played.get(&server.id).copied();
+        server.ban = history.bans.get(&server.id).cloned();
+    }
+    servers
+}
+
+/// Where a server answers the sign-in, the preferred address first.
+pub fn sign_in_address(endpoints: &[Endpoint]) -> Option<(String, u16)> {
+    let is_node = |endpoint: &&Endpoint| {
+        endpoint.purpose == Purpose::Node && endpoint.transport == Transport::Tcp
+    };
+    let first = endpoints.iter().filter(is_node);
+    let first = first.min_by_key(|endpoint| endpoint.priority)?;
+    Some((first.host.clone(), first.port))
 }
 
 fn saved_server(id: SubjectId, announcement: &Announcement, setup: &Setup) -> Server {
@@ -88,6 +120,11 @@ fn saved_server(id: SubjectId, announcement: &Announcement, setup: &Setup) -> Se
         max_players: None,
         hubs: 0,
         is_saved: true,
+        languages: announcement.about.languages.clone(),
+        mode: announcement.about.mode.as_deref().map(clean),
+        is_favourite: false,
+        played: None,
+        ban: None,
         fit,
         reasons,
     }

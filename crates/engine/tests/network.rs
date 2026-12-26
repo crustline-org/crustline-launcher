@@ -109,6 +109,7 @@ impl World {
         node.start("crustd", &[
             "run", "--hub", &hub_address, "--name", "Driftline \u{202e}Roleplay", "--game", GAME,
             "--address", "127.0.0.1:27015", "--listen", &listen,
+            "--language", "en", "--language", "de", "--mode", "Roleplay",
         ]);
 
         let launcher = tempfile::tempdir().unwrap();
@@ -188,6 +189,11 @@ async fn a_new_player_finds_a_server_and_plays_there_later_without_a_hub() {
     assert_eq!(server.name, "Driftline Roleplay");
     assert_eq!((server.hubs, list.asked), (1, 1));
     assert_eq!((server.is_saved, server.fit), (false, Fit::Unknown));
+    assert_eq!(server.languages, ["en", "de"]);
+    assert_eq!(server.mode.as_deref(), Some("Roleplay"));
+    assert!(engine.ping(&server.id).await.unwrap().is_some());
+    assert_eq!((server.is_favourite, server.played), (false, None));
+    engine.set_favourite(&server.id, true).await.unwrap();
 
     let without_player = engine.play(&world.server, false, |_| {}).await;
     assert_eq!(without_player.unwrap_err().code, Code::WrongNickname);
@@ -223,11 +229,13 @@ async fn a_new_player_finds_a_server_and_plays_there_later_without_a_hub() {
         (list.servers[0].is_saved, list.servers[0].players),
         (true, None)
     );
+    assert!(list.servers[0].is_favourite && list.servers[0].played.is_some());
     engine.play(&world.server, false, |_| {}).await.unwrap();
 
     world.node.stop();
     let error = engine.play(&world.server, false, |_| {}).await.unwrap_err();
     assert_eq!(error.code, Code::Unreachable);
+    assert_eq!(engine.ping(&world.server).await.unwrap(), None);
 }
 
 #[tokio::test]

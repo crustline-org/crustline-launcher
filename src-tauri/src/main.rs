@@ -80,6 +80,21 @@ async fn servers(launcher: State<'_, Launcher>) -> Result<List> {
 }
 
 #[tauri::command]
+async fn set_favourite(
+    launcher: State<'_, Launcher>,
+    server: String,
+    is_favourite: bool,
+) -> Result<()> {
+    let engine = launcher.engine()?;
+    engine.set_favourite(&server, is_favourite).await
+}
+
+#[tauri::command]
+async fn ping(launcher: State<'_, Launcher>, server: String) -> Result<Option<u64>> {
+    launcher.engine()?.ping(&server).await
+}
+
+#[tauri::command]
 async fn play(
     launcher: State<'_, Launcher>,
     server: String,
@@ -150,6 +165,8 @@ fn main() {
             change_settings,
             layers,
             servers,
+            set_favourite,
+            ping,
             play,
             choose_directory,
             choose_program,

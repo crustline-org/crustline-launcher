@@ -2,39 +2,56 @@
 // `npm run dev:page`, then http://localhost:1420/?player
 //
 //   ?player        somebody has played before
+//   ?theme=blue    another theme, or light
 //   ?layers        the game needs a compatibility layer
 //   ?state=empty   no server is online
 //   ?state=offline no Hub answers
 //   ?play=CODE     starting a game fails with this problem
-import type { Engine, Player, Problem, Server, ServerList } from "./engine";
+import type { Engine, Look, Player, Problem, Server, ServerList } from "./engine";
 
 const PHRASE = Array.from({ length: 24 }, (_, index) => `example${index + 1}`).join(" ");
 const DELAY = 350;
 
 function server(index: number, name: string, players: number | null, rest: Partial<Server> = {}): Server {
   return {
-    id: index.toString(16).padStart(64, "0"),
+    id: `${index.toString(16).padStart(4, "0")}${(index * 7919).toString(16).padStart(4, "0")}`.padEnd(64, "0"),
     name,
     players,
-    max_players: players === null ? null : 200,
+    max_players: players === null ? null : 300,
     hubs: players === null ? 0 : 3,
     is_saved: false,
+    languages: ["en"],
+    mode: null,
+    is_favourite: false,
+    played: null,
+    ban: null,
     fit: "unknown",
     reasons: [],
     ...rest,
   };
 }
 
+const DAY = 86_400_000;
 const SERVERS = [
-  server(1, "Driftline Roleplay", 137, { is_saved: true, fit: "yes" }),
-  server(2, "Northside Freeroam", 84, { fit: "yes", hubs: 2 }),
-  server(3, "Sunset Racing League", 41),
-  server(4, "Old School Deathmatch", 12, {
+  server(7, "Pinewood Roleplay", 212, { mode: "Roleplay", is_saved: true, fit: "yes", is_favourite: true, played: Date.now() - DAY }),
+  server(8, "Harbor City Freeroam", 187, { mode: "Freeroam", fit: "yes", hubs: 2 }),
+  server(13, "Northgate Drift", 164, { mode: "Racing", languages: ["de", "en"], fit: "yes" }),
+  server(9, "Redrock Survival", 130, {
+    mode: "Survival",
+    is_saved: true,
+    fit: "yes",
+    played: Date.now() - 9 * DAY,
+    ban: { text: "you are banned from this server for another 19 days: Speed hack", at: Date.now() - 2 * DAY },
+  }),
+  server(10, "Violet Bay Stunts", 88, {
+    mode: "Stunts",
+    languages: ["pl"],
     fit: "no",
     reasons: ['the server speaks "example" 3 to 4, not "example" 2'],
   }),
-  server(5, "Quiet Valley", 0, { fit: "yes" }),
-  server(6, "Harbour Nights", null, { is_saved: true }),
+  server(11, "Greenfield Life", 61, { mode: "Roleplay", languages: ["es"], fit: "yes" }),
+  server(12, "Sunset Deathmatch", 42, { mode: "Deathmatch", languages: ["ru"] }),
+  server(14, "Quiet Valley", null, { is_saved: true, mode: "Roleplay", languages: ["fr"], played: Date.now() - 30 * DAY }),
 ];
 
 export function demo(options: URLSearchParams): Engine {
@@ -65,6 +82,7 @@ export function demo(options: URLSearchParams): Engine {
         tagline: brand.tagline,
         logo,
         background: null,
+        theme: (options.get("theme") ?? "dark") as Look["theme"],
         colors: brand.colors,
         links: brand.links,
         is_configured: state !== "unconfigured",
@@ -103,6 +121,14 @@ export function demo(options: URLSearchParams): Engine {
         list.problem = { code: "no_hub", detail: "no Hub is known or answers" };
       }
       return after(list);
+    },
+    setFavourite: async (id, isFavourite) => {
+      const server = SERVERS.find((server) => server.id === id);
+      if (server) server.is_favourite = isFavourite;
+    },
+    ping: async (id) => {
+      const place = SERVERS.findIndex((server) => server.id === id);
+      return after(SERVERS[place]?.players === null ? null : 38 + ((place * 17) % 60), 80 * place);
     },
     play: async (_, acceptUnknown, onStage) => {
       onStage("signing_in");

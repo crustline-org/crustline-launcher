@@ -1,29 +1,77 @@
+import "@fontsource-variable/figtree";
+// Figtree has no Cyrillic letters.
 import "@fontsource-variable/inter";
+import { art } from "./art";
+import { browse, choices, inView, NO_WISHES, type Order, type View } from "./browse";
 import { playDialog, problemView, showPhrase, showSettings, welcome } from "./dialogs";
 import { el } from "./dom";
-import type { Engine, Look, Player, Server, ServerList } from "./engine";
-import { connect, toProblem } from "./engine";
+import type { Engine, Layer, Look, Player, Server, ServerList } from "./engine";
+import { connect, toProblem, windowControls } from "./engine";
+import { flag, languageName } from "./flags";
+import { icon, type Icon } from "./icons";
 import { chooseLanguage, t } from "./texts";
 
 const REFRESH_MS = 60_000;
+/** Whoever has thousands of servers in the list does not contact them all. */
+const MAX_PINGS = 60;
+const PINGS_AT_ONCE = 8;
+const VIEWS: [View, Icon][] = [
+  ["servers", "servers"],
+  ["favourites", "star"],
+  ["recent", "clock"],
+  ["bans", "ban"],
+];
+const ORDERS: Order[] = ["players", "ping", "name"];
 
 const app = document.querySelector<HTMLElement>("#app")!;
 
 function applyBrand(look: Look) {
   document.title = look.name;
-  const { style } = document.documentElement;
+  const { style, dataset } = document.documentElement;
+  dataset.theme = look.theme;
   for (const [name, color] of Object.entries(look.colors)) style.setProperty(`--${name}`, color);
   if (look.background) style.setProperty("--picture", `url("${look.background}")`);
 }
 
-/** The window with the list of servers. */
+function titleBar(name: string): HTMLElement {
+  const control = (action: keyof typeof windowControls, name: Icon) =>
+    el("button", { "aria-label": t(`window.${action}`), onclick: () => void windowControls[action]() }, icon(name));
+  return el(
+    "div",
+    { class: "title-bar", "data-tauri-drag-region": true },
+    el("span", { "data-tauri-drag-region": true }, name),
+    control("minimize", "minimize"),
+    control("maximize", "maximize"),
+    control("close", "cross"),
+  );
+}
+
+type Mark = "good" | "bad" | "open";
+const MARKS: Record<Mark, Icon> = { good: "check", bad: "cross", open: "question" };
+
+function check(mark: Mark, title: string, text: string): HTMLElement {
+  return el(
+    "li",
+    { class: "check-line" },
+    el("span", { class: `mark ${mark}` }, icon(MARKS[mark])),
+    el("div", {}, el("strong", {}, title), text !== "" && el("p", {}, text)),
+  );
+}
+
+/** The window: menu, list of servers and the server that is selected. */
 class Launcher {
   private list: ServerList | null = null;
-  private search = "";
+  private wishes = { ...NO_WISHES };
+  private selected: string | null = null;
+  private layers: Layer[] = [];
   private isLoading = false;
-  private language = "en";
-  private readonly rows = el("div", { class: "servers" });
+  private readonly pings = new Map<string, number | null>();
+  private readonly rowsById = new Map<string, { row: HTMLElement; ping: HTMLElement }>();
+  private readonly menu = el("nav");
+  private readonly head = el("div", { class: "head" });
   private readonly notice = el("div", { class: "notice" });
+  private readonly rows = el("div", { class: "servers" });
+  private readonly card = el("aside");
 
   constructor(
     private readonly engine: Engine,
@@ -32,6 +80,11 @@ class Launcher {
   ) {}
 
   async start() {
+    this.setLanguage();
+    app.replaceChildren(
+      titleBar(this.look.name),
+      el("div", { class: "body" }, this.menu, el("main", {}, this.head, this.notice, this.rows), this.card),
+    );
     this.draw();
     if (!this.look.is_configured) {
       this.rows.replaceChildren(problemView({ code: "not_configured", detail: "" }));
@@ -47,60 +100,150 @@ class Launcher {
     }
   }
 
+  private setLanguage() {
+    document.documentElement.lang = chooseLanguage(this.player.settings.language, navigator.languages);
+  }
+
   private async reloadPlayer() {
     this.player = await this.engine.player();
+    if (this.look.uses_layers) this.layers = await this.engine.layers();
+    this.setLanguage();
     this.draw();
   }
 
   private draw() {
+    this.drawMenu();
+    this.drawHead();
+    this.drawNotice();
+    this.drawList();
+  }
+
+  private get servers(): Server[] {
+    return this.list?.servers ?? [];
+  }
+
+  private drawMenu() {
     const { look, player } = this;
-    this.language = chooseLanguage(player.settings.language, navigator.languages);
-    document.documentElement.lang = this.language;
-    const tagline = look.tagline[this.language] ?? look.tagline["en"];
+    const { nickname, phrase_saved } = player.settings;
+    const item = (name: Icon, text: string, onclick: () => void, rest: object = {}, count = 0) =>
+      el(
+        "button",
+        { class: "item", onclick, title: text, ...rest },
+        icon(name),
+        el("span", {}, text),
+        count > 0 && el("span", { class: "number" }, count.toLocaleString(document.documentElement.lang)),
+      );
+    const views = VIEWS.map(([view, name]) => {
+      const count = view === "recent" ? 0 : inView(this.servers, view).length;
+      const show = () => this.showView(view);
+      return item(name, t(`view.${view}`), show, { "aria-current": this.wishes.view === view && "page" }, count);
+    });
+    this.menu.replaceChildren(
+      look.logo ? el("img", { class: "logo", src: look.logo, alt: look.name }) : el("strong", { class: "logo" }, look.name),
+      ...views,
+      item("gear", t("settings"), () => void this.openSettings()),
+      el("div", { class: "space" }),
+      ...look.links.map((link, index) => item("link", link.label, () => void this.engine.openLink(index))),
+      ...(player.exists
+        ? [
+            el(
+              "button",
+              { class: "player", onclick: () => void this.openSettings() },
+              el("span", { class: "avatar" }, (nickname[0] ?? "?").toLocaleUpperCase()),
+              el("span", {}, el("strong", {}, nickname), el("small", {}, t(phrase_saved ? "key.safe" : "key.at_risk"))),
+            ),
+          ]
+        : []),
+    );
+  }
+
+  private showView(view: View) {
+    this.wishes.view = view;
+    this.draw();
+  }
+
+  private drawHead() {
+    const { look, wishes } = this;
+    const { lang } = document.documentElement;
+    const refresh = el(
+      "button",
+      { class: "quiet icon-only", title: t("refresh"), "aria-label": t("refresh"), onclick: () => void this.refresh() },
+      icon("refresh"),
+    );
     const search = el("input", {
       type: "search",
-      value: this.search,
+      value: wishes.search,
       placeholder: t("search"),
       "aria-label": t("search"),
       oninput: () => {
-        this.search = search.value;
+        wishes.search = search.value;
         this.drawList();
       },
     });
-    app.replaceChildren(
-      el(
-        "header",
-        {},
-        look.logo ? el("img", { class: "logo", src: look.logo, alt: look.name }) : el("strong", { class: "logo" }, look.name),
-        el(
-          "nav",
-          {},
-          ...look.links.map((link, index) =>
-            el("button", { class: "link", onclick: () => void this.engine.openLink(index) }, link.label),
-          ),
-          el("button", { class: "player", onclick: () => void this.openSettings() }, player.settings.nickname || t("settings")),
-        ),
-      ),
-      el(
-        "main",
-        {},
-        el(
-          "div",
-          { class: "intro" },
-          el("h1", {}, tagline ?? t("servers")),
-          el(
-            "div",
-            { class: "tools" },
-            !look.has_own_servers && search,
-            el("button", { onclick: () => void this.refresh() }, t("refresh")),
-          ),
-        ),
-        this.notice,
-        this.rows,
-      ),
+    const fitting = el("input", {
+      type: "checkbox",
+      checked: wishes.onlyFitting,
+      onchange: () => {
+        wishes.onlyFitting = fitting.checked;
+        this.drawList();
+      },
+    });
+    const order = el(
+      "select",
+      { "aria-label": t("order"), onchange: () => this.changeOrder(order.value as Order) },
+      ...ORDERS.map((name) => el("option", { value: name, selected: name === wishes.order }, t(`order.${name}`))),
     );
-    this.drawNotice();
+    const tagline = look.tagline[lang] ?? look.tagline["en"];
+    this.head.replaceChildren(
+      el("div", { class: "heading" }, el("h1", {}, t(`view.${wishes.view}`)), refresh),
+      ...(wishes.view === "servers" && tagline ? [el("p", { class: "tagline" }, tagline)] : []),
+      ...(look.has_own_servers
+        ? []
+        : [
+            el(
+              "div",
+              { class: "tools" },
+              el("label", { class: "search" }, icon("search"), search),
+              el("label", { class: "button" }, fitting, t("only_fitting")),
+              this.filters(),
+              wishes.view !== "recent" && order,
+            ),
+          ]),
+    );
+  }
+
+  private changeOrder(order: Order) {
+    this.wishes.order = order;
     this.drawList();
+  }
+
+  private filters(): HTMLElement {
+    const { wishes } = this;
+    const { languages, modes } = choices(this.servers);
+    const field = (name: "language" | "mode", values: string[], text: (value: string) => string) => {
+      const select = el(
+        "select",
+        {
+          onchange: () => {
+            wishes[name] = select.value;
+            mark();
+            this.drawList();
+          },
+        },
+        el("option", { value: "" }, t("filter.any")),
+        ...values.map((value) => el("option", { value, selected: value === wishes[name] }, text(value))),
+      );
+      return el("label", {}, t(`filter.${name}`), select);
+    };
+    const button = el("summary", { class: "button" }, icon("filter"), t("filters"));
+    const mark = () => button.classList.toggle("active", wishes.language !== "" || wishes.mode !== "");
+    mark();
+    return el(
+      "details",
+      { class: "filters" },
+      button,
+      el("div", { class: "panel" }, field("language", languages, languageName), field("mode", modes, (mode) => mode)),
+    );
   }
 
   private drawNotice() {
@@ -120,60 +263,178 @@ class Launcher {
   }
 
   private drawList() {
-    const { list, rows } = this;
     if (!this.look.is_configured) return;
+    this.rowsById.clear();
+    const { list, wishes } = this;
     if (!list) {
-      rows.replaceChildren(el("p", { class: "empty", role: "status" }, t("loading")));
+      this.rows.replaceChildren(el("p", { class: "empty", role: "status" }, t("loading")));
+      this.card.replaceChildren();
       return;
     }
-    const words = this.search.toLocaleLowerCase().trim();
-    const found = list.servers.filter((server) => server.name.toLocaleLowerCase().includes(words));
-    if (found.length === 0) {
-      const text = list.servers.length > 0 ? t("none_found") : t("none");
-      rows.replaceChildren(...(list.problem ? [] : [el("p", { class: "empty" }, text)]));
-      return;
+    const found = browse(list.servers, wishes, this.pings);
+    if (!found.some(({ id }) => id === this.selected)) this.selected = found[0]?.id ?? null;
+    if (found.length > 0) {
+      this.rows.replaceChildren(...found.map((server) => this.row(server)));
+    } else {
+      const all = inView(list.servers, wishes.view).length;
+      const text = all > 0 ? t("none_found") : t(`none.${wishes.view}`);
+      // The problem above the list already says why it is empty.
+      const isExplained = list.problem !== null && wishes.view === "servers";
+      this.rows.replaceChildren(...(isExplained ? [] : [el("p", { class: "empty" }, text)]));
     }
-    rows.replaceChildren(...found.map((server) => this.row(server, list.asked)));
+    this.drawCard();
   }
 
-  private row(server: Server, asked: number): HTMLElement {
-    const isListed = server.players !== null;
-    const facts = [
-      isListed ? t("hubs", { count: server.hubs, asked }) : t("not_listed"),
-      ...(server.is_saved ? [t("saved")] : []),
-    ];
-    const isUnfit = server.fit === "no";
-    const play = el(
+  private row(server: Server): HTMLElement {
+    const ping = el("span", { class: "ping" }, this.pingText(server.id));
+    const row = el(
       "button",
       {
-        class: "primary",
-        disabled: isUnfit || !this.player.exists,
-        "aria-label": `${t("join")}: ${server.name}`,
-        onclick: () => playDialog(this.engine, server, () => void this.refresh()),
+        class: server.ban ? "server banned" : "server",
+        "aria-pressed": String(server.id === this.selected),
+        onclick: () => this.select(server.id),
+        ondblclick: () => this.play(server),
       },
-      t("join"),
+      art(server.id, 56, 56),
+      el(
+        "span",
+        { class: "about" },
+        el("span", { class: "name" }, server.name),
+        el(
+          "span",
+          { class: "facts" },
+          ...server.languages.map(flag),
+          server.mode,
+          server.ban && el("span", { class: "tag bad" }, t("tag.banned")),
+          server.fit === "no" && el("span", { class: "tag warning" }, t("tag.does_not_fit")),
+          server.players === null && el("span", { class: "tag" }, t("not_listed")),
+        ),
+      ),
+      this.count(server),
+      ping,
     );
-    return el(
-      "article",
-      { class: "server" },
+    this.rowsById.set(server.id, { row, ping });
+    return row;
+  }
+
+  private count({ players, max_players }: Server): HTMLElement {
+    // A server that does not tell its size has said nothing about players.
+    if (players === null || !max_players) return el("span", { class: "count" }, "–");
+    const label = `${t("players")}: ${players} / ${max_players}`;
+    return el("span", { class: "count", role: "img", "aria-label": label }, el("strong", {}, String(players)), ` / ${max_players}`);
+  }
+
+  private pingText(id: string): string {
+    const ping = this.pings.get(id);
+    return ping === undefined || ping === null ? "–" : t("ms", { ms: ping });
+  }
+
+  private select(id: string) {
+    this.selected = id;
+    for (const [other, { row }] of this.rowsById) row.setAttribute("aria-pressed", String(other === id));
+    this.drawCard();
+  }
+
+  private drawCard() {
+    const server = this.servers.find(({ id }) => id === this.selected);
+    if (!server) {
+      this.card.replaceChildren();
+      return;
+    }
+    const { asked } = this.list!;
+    const isListed = server.players !== null;
+    const [main] = server.languages;
+    const favourite = t(server.is_favourite ? "favourite.remove" : "favourite.add");
+    const fact = (value: string | HTMLElement, name: string) =>
+      el("div", {}, value instanceof HTMLElement ? value : el("strong", {}, value), el("span", {}, name));
+    this.card.replaceChildren(
+      art(server.id, 392, 168),
       el(
         "div",
-        { class: "about" },
-        el("h2", {}, server.name),
-        el("p", {}, facts.join(" · ")),
-        isUnfit && el("p", { class: "unfit" }, `${t("does_not_fit")}: ${server.reasons.join("; ")}`),
-      ),
-      // A server that does not tell its size has said nothing about players.
-      isListed &&
-        server.max_players !== 0 &&
+        { class: "details" },
         el(
-          "p",
-          { class: "count" },
-          el("strong", {}, t("online", { players: server.players!, max: server.max_players! })),
-          ` ${t("players")}`,
+          "div",
+          {},
+          el("h2", {}, server.name),
+          el(
+            "p",
+            { class: "source" },
+            [server.mode, isListed ? t("hubs", { count: server.hubs, asked }) : t("not_listed")].filter(Boolean).join(" · "),
+          ),
         ),
-      play,
+        el(
+          "div",
+          { class: "stats" },
+          fact(this.count(server), t("players")),
+          fact(this.pingText(server.id), t("ping")),
+          fact(main ? el("strong", { class: "language" }, flag(main), languageName(main)) : "–", t("filter.language")),
+        ),
+        el("h3", {}, t("before")),
+        el("ul", { class: "checks" }, ...this.checks(server)),
+        el(
+          "div",
+          { class: "play" },
+          el(
+            "button",
+            { class: "primary", disabled: !this.canPlay(server), onclick: () => this.play(server) },
+            icon("play"),
+            t("join"),
+          ),
+          el(
+            "button",
+            {
+              class: "icon-only",
+              title: favourite,
+              "aria-label": favourite,
+              "aria-pressed": String(server.is_favourite),
+              onclick: () => void this.toggleFavourite(server),
+            },
+            icon("star"),
+          ),
+        ),
+      ),
     );
+  }
+
+  private checks(server: Server): HTMLElement[] {
+    const { lang } = document.documentElement;
+    const lines = {
+      yes: () => check("good", t("fit.yes"), ""),
+      no: () => check("bad", t("fit.no"), server.reasons.join("; ")),
+      unknown: () => check("open", t("fit.unknown"), t("fit.unknown_text")),
+    };
+    const layer = this.layers.find(({ is_chosen }) => is_chosen);
+    const layerLine = layer?.is_ready
+      ? check("good", t("layer.found"), layer.name)
+      : check("bad", t("layer.missing"), t("layer.missing_text"));
+    const ban = server.ban;
+    return [
+      lines[server.fit](),
+      ...(this.look.uses_layers ? [layerLine] : []),
+      ban
+        ? check("bad", t("ban.yes", { date: new Date(ban.at).toLocaleDateString(lang) }), ban.text)
+        : server.played !== null
+          ? check("good", t("ban.no"), t("ban.no_text", { date: new Date(server.played).toLocaleDateString(lang) }))
+          : check("open", t("ban.unknown"), t("ban.unknown_text")),
+    ];
+  }
+
+  private canPlay(server: Server): boolean {
+    return server.fit !== "no" && this.player.exists;
+  }
+
+  private play(server: Server) {
+    if (this.canPlay(server)) playDialog(this.engine, server, () => void this.refresh());
+  }
+
+  private async toggleFavourite(server: Server) {
+    const isFavourite = !server.is_favourite;
+    await this.engine.setFavourite(server.id, isFavourite);
+    server.is_favourite = isFavourite;
+    this.drawMenu();
+    // In the list of favourites, the row has to go.
+    if (this.wishes.view === "favourites") this.drawList();
+    else this.drawCard();
   }
 
   private async refresh() {
@@ -181,14 +442,37 @@ class Launcher {
     this.isLoading = true;
     app.classList.add("loading");
     try {
+      if (this.look.uses_layers) this.layers = await this.engine.layers();
       this.list = await this.engine.servers();
     } catch (error) {
-      this.list = { servers: this.list?.servers ?? [], asked: 0, problem: toProblem(error) };
+      this.list = { servers: this.servers, asked: 0, problem: toProblem(error) };
     }
-    this.isLoading = false;
     app.classList.remove("loading");
+    this.drawMenu();
+    // Whoever is typing or choosing there must not be disturbed.
+    if (!this.head.contains(document.activeElement)) this.drawHead();
     this.drawNotice();
     this.drawList();
+    await this.measure();
+    this.isLoading = false;
+  }
+
+  /** Asks the servers at the top how far away they are. */
+  private async measure() {
+    const waiting = browse(this.servers, this.wishes, this.pings)
+      .slice(0, MAX_PINGS)
+      .map(({ id }) => id);
+    const work = async () => {
+      for (let id = waiting.shift(); id !== undefined; id = waiting.shift()) {
+        const ping = await this.engine.ping(id).catch(() => null);
+        this.pings.set(id, ping);
+        const shown = this.rowsById.get(id);
+        if (shown) shown.ping.textContent = this.pingText(id);
+        if (id === this.selected) this.drawCard();
+      }
+    };
+    await Promise.all(Array.from({ length: PINGS_AT_ONCE }, work));
+    if (this.wishes.order === "ping") this.drawList();
   }
 
   private async openSettings() {
@@ -206,5 +490,5 @@ try {
   await new Launcher(engine, look, player).start();
 } catch (error) {
   chooseLanguage(null, navigator.languages);
-  app.replaceChildren(el("main", {}, problemView(toProblem(error))));
+  app.replaceChildren(titleBar(document.title), el("main", {}, problemView(toProblem(error))));
 }

@@ -1,5 +1,5 @@
 <p>
-  <img src="docs/images/launcher.png" width="100%" alt="The launcher with a list of six example servers. Each shows its players, how many Hubs list it and a button to play.">
+  <img src="docs/images/launcher.png" width="100%" alt="The launcher. A menu on the left, a list of eight example servers with flags, players and ping in the middle, and the selected server with a button to play on the right.">
 </p>
 
 # Crustline launcher
@@ -16,12 +16,14 @@ Use it as it is, put your name and colours on it, or take only the parts you lik
 - **No account.** The launcher creates a key on the computer. Every server recognizes the player by it, and no two servers see the same one.
 - **24 words instead of "forgot password".** They bring the player to another computer.
 - **A list that nobody can switch off.** It comes from several independent Hubs. Servers that the player knows work even if all Hubs are gone.
+- **Favourites, recent servers and bans** at hand, and filters by language, mode and compatibility.
 - **Clear answers.** A ban shows its reason. A server that needs another version of the game says so before the start.
 
 ## What you get
 
-- **Your brand without a compiler.** Name, logo, colours, links and servers are in [one folder](docs/branding.md).
+- **Your brand without a compiler.** Name, logo, theme, links and servers are in [one folder](docs/branding.md).
 - **Only your servers, if you want.** Or every server of your game.
+- **Three ways to start a game.** San Andreas Multiplayer, a game of your own, or a game in a [compatibility layer](docs/branding.md#the-game) that the player has installed.
 - **English and Russian**, and other languages with one file each.
 
 ## Build it
@@ -59,7 +61,7 @@ flowchart LR
 
 - **The engine does the work**, and the window only shows it. The rules of the network come from the same library as the terminal program, so there is only one place to check them.
 - **The key stays in the engine.** On Windows it is encrypted for the account of the player. The game gets a token or a proof for one server, never the key. The window sees the recovery phrase only while it is shown.
-- **The window loads nothing from the internet.** It can call ten commands of the engine and nothing else.
+- **The window loads nothing from the internet.** It can call fourteen commands of the engine, and move and close itself. Pictures of servers are drawn from their ids.
 - **What servers say about themselves is text**, never HTML, and characters that could disturb the list are removed.
 
 ## What is missing
@@ -68,7 +70,8 @@ flowchart LR
 - **A start of the real San Andreas** through this launcher.
 - **Encryption of the key on Linux.** There, only the permissions of the file protect it.
 - **The device check**, with which a server will be able to recognize a banned computer. It is being built in crustline-core.
-- **The final design.** The present look uses the colours of [crustline.online](https://crustline.online).
+- **Pictures and descriptions of servers.** The network does not carry them yet.
+- **A start through a real compatibility layer.** The checks use a small program in its place.
 
 ## License
 

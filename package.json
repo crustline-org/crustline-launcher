@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@fontsource-variable/figtree": "^6.0.0",
     "@fontsource-variable/inter": "^5.2.8",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/cli": "^2.13.1",

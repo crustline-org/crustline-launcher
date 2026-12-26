@@ -808,7 +808,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 [[package]]
 name = "crustline-client"
 version = "0.0.0"
-source = "git+https://github.com/crustline-org/crustline-core?rev=b656564b18041ece0c2d4da730fc595ec1419b49#b656564b18041ece0c2d4da730fc595ec1419b49"
+source = "git+https://github.com/crustline-org/crustline-core?rev=79a5946ad72de2e06dbc7ecc1efba58f340e604a#79a5946ad72de2e06dbc7ecc1efba58f340e604a"
 dependencies = [
  "anyhow",
  "axum",
@@ -827,7 +827,7 @@ dependencies = [
 [[package]]
 name = "crustline-core"
 version = "0.0.0"
-source = "git+https://github.com/crustline-org/crustline-core?rev=b656564b18041ece0c2d4da730fc595ec1419b49#b656564b18041ece0c2d4da730fc595ec1419b49"
+source = "git+https://github.com/crustline-org/crustline-core?rev=79a5946ad72de2e06dbc7ecc1efba58f340e604a#79a5946ad72de2e06dbc7ecc1efba58f340e604a"
 dependencies = [
  "bip39",
  "ed25519-dalek",
@@ -873,7 +873,7 @@ dependencies = [
 [[package]]
 name = "crustline-net"
 version = "0.0.0"
-source = "git+https://github.com/crustline-org/crustline-core?rev=b656564b18041ece0c2d4da730fc595ec1419b49#b656564b18041ece0c2d4da730fc595ec1419b49"
+source = "git+https://github.com/crustline-org/crustline-core?rev=79a5946ad72de2e06dbc7ecc1efba58f340e604a#79a5946ad72de2e06dbc7ecc1efba58f340e604a"
 dependencies = [
  "anyhow",
  "axum",

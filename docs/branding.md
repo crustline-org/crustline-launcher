@@ -7,7 +7,7 @@ Everything that belongs to a server owner is in the folder [`brand`](../brand). 
 1. **Name it.** Set `name`, and set `id` to something that is only yours, such as `com.example.launcher`.
 2. **Choose the network.** Set `network` and at least one address in `hubs`. The launcher finds more Hubs by itself.
 3. **List your servers.** Put their ServerIDs into `servers`. `crustd id` prints the one of a node. With an empty list, the launcher shows every server of the game.
-4. **Give it your look.** Replace `logo.png` and `icon.svg`, and change `colors`.
+4. **Give it your look.** Replace `logo.png` and `icon.svg`, and choose a `theme` and an accent colour.
 5. **Build the installer** with `npm run build`, as the [README](../README.md#build-it) describes.
 
 > [!WARNING]
@@ -21,10 +21,10 @@ Editors that know JSON Schema check the file while you type. If something is wro
 |---|---|
 | `name` | Name of the launcher and its window |
 | `id` | 3 to 64 letters, digits, dots or dashes |
-| `tagline` | Line above the servers, by language: `{"en": "…"}` |
+| `tagline` | Line under the heading, by language: `{"en": "…"}` |
 | `logo`, `background` | SVG, PNG, JPEG or WebP files in this folder, up to 8 MB |
-| `colors` | See [below](#colours) |
-| `links` | Buttons at the top: `{"label": "Forum", "url": "https://…"}` |
+| `theme`, `colors` | See [below](#colours) |
+| `links` | Entries at the bottom of the menu: `{"label": "Forum", "url": "https://…"}` |
 | `network` | 16 hexadecimal digits |
 | `hubs` | `https://192.0.2.1:8443#<HubID>`. With the HubID, nobody else can answer in its place |
 | `servers` | ServerIDs in the order in which players see them |
@@ -33,16 +33,22 @@ Editors that know JSON Schema check the file while you type. If something is wro
 
 ## Colours
 
+Set `theme` to `dark`, `blue` or `light`. Then change single colours, for example only `accent` and `on-accent`:
+
+```json
+"theme": "dark",
+"colors": { "accent": "#f0b35a", "on-accent": "#241503" }
+```
+
 | Name | Used for |
 |---|---|
-| `background` | The window |
-| `surface` | Servers, fields and buttons |
-| `line` | Borders |
+| `background` | The window behind the servers |
+| `panel`, `surface` | The menu, and the selected server, fields and buttons |
+| `line`, `line-strong` | Borders |
 | `text`, `muted` | Important and less important text |
 | `accent`, `on-accent` | The main button and the text on it |
-| `warning` | Things the player should not miss |
-
-Leave out what should stay as it is. A colour is written like `"#5b9bdb"`.
+| `highlight` | The selected entry of the menu |
+| `good`, `warning`, `bad` | Checks, warnings and bans. `good-back` and so on are the areas behind them |
 
 ## The game
 
@@ -71,6 +77,47 @@ Leave out what should stay as it is. A colour is written like `"#5b9bdb"`.
 |---|---|
 | `directory` | Folder of the game, beside the launcher. Without it, the player chooses the folder in the settings |
 | `setup` | File in the folder `brand` that [says which servers fit](https://github.com/crustline-org/crustline-core/blob/main/docs/sdk.md#say-which-games-fit). With it, players do not end up on servers where they cannot play |
+
+**A game in a compatibility layer.** Some games run only with a program that stands between them and the computer. The player installs that program and the game. The launcher finds the layer, passes it the game and loads your library.
+
+```json
+"game": {
+  "id": "org.example.game",
+  "start": {
+    "kind": "layer",
+    "program": "title.exe",
+    "module": "module/my-library.dll",
+    "layers": [
+      {
+        "name": "Example Layer",
+        "program": "Example/bin/example.exe",
+        "arguments": ["run", "{game}"],
+        "environment": { "EXAMPLE_DATA": "{home}/data" }
+      }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `program` | The file of the game in the folder that the player chooses |
+| `module` | Your library, beside the launcher. Without it, the game has to contain the library already |
+| `environment` | Variables that your library reads |
+| `arguments` | For a layer that the player adds and you do not list. `["run", "{game}"]` if you leave it out |
+| `layers` | What to look for, the best one first. Players can choose another one or add their own in the settings |
+
+For each layer:
+
+| Field | Meaning |
+|---|---|
+| `program` | Where it is in the usual folders for programs |
+| `unpacked` | `true` if it has no installer. `Example` then also finds a folder `Example-1.2` in the downloads and beside the game |
+| `with` | A second file that must be there, if different layers use the same names |
+| `note` | A few words beside the name, such as the graphics cards it is for |
+| `modules_variable` | The variable with the folder of modules, if the layer loads them itself. Otherwise the launcher loads your library before the layer runs, which works only on Windows |
+
+`{game}` is the path of the game, and `{home}` the folder of the layer. The launcher downloads neither games nor layers.
 
 ## Change more than the brand
 

@@ -13,11 +13,12 @@
       {
         "label": "main",
         "title": "Crustline",
-        "width": 1120,
-        "height": 720,
-        "minWidth": 720,
-        "minHeight": 520,
-        "backgroundColor": "#0a1426"
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 600,
+        "backgroundColor": "#1e2634",
+        "decorations": false
       }
     ],
     "security": {
@@ -26,9 +27,22 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "deb"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
-    "resources": { "../brand/": "brand/" },
-    "windows": { "nsis": { "installMode": "currentUser" } }
+    "targets": [
+      "nsis",
+      "deb"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../brand/": "brand/"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }

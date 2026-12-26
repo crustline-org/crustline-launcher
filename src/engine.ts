@@ -1,4 +1,5 @@
 // The engine behind the window, as `src-tauri/src/main.rs` offers it.
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 
 export interface Look {
@@ -6,6 +7,7 @@ export interface Look {
   tagline: Record<string, string>;
   logo: string | null;
   background: string | null;
+  theme: "dark" | "blue" | "light";
   colors: Record<string, string>;
   links: { label: string; url: string }[];
   is_configured: boolean;
@@ -44,6 +46,13 @@ export interface Server {
   max_players: number | null;
   hubs: number;
   is_saved: boolean;
+  /** Codes such as `en`, the main one first. */
+  languages: string[];
+  mode: string | null;
+  is_favourite: boolean;
+  /** In Unix milliseconds. */
+  played: number | null;
+  ban: { text: string; at: number } | null;
   fit: "yes" | "no" | "unknown";
   reasons: string[];
 }
@@ -71,6 +80,9 @@ export interface Engine {
   changeSettings(settings: Settings): Promise<void>;
   layers(): Promise<Layer[]>;
   servers(): Promise<ServerList>;
+  setFavourite(server: string, isFavourite: boolean): Promise<void>;
+  /** In milliseconds, or `null` if the server does not answer. */
+  ping(server: string): Promise<number | null>;
   play(server: string, acceptUnknown: boolean, onStage: (stage: Stage) => void): Promise<void>;
   chooseDirectory(): Promise<string | null>;
   chooseProgram(): Promise<string | null>;
@@ -86,11 +98,20 @@ const real: Engine = {
   changeSettings: (settings) => invoke("change_settings", { settings }),
   layers: () => invoke("layers"),
   servers: () => invoke("servers"),
+  setFavourite: (server, isFavourite) => invoke("set_favourite", { server, isFavourite }),
+  ping: (server) => invoke("ping", { server }),
   play: (server, acceptUnknown, onStage) =>
     invoke("play", { server, acceptUnknown, onStage: new Channel(onStage) }),
   chooseDirectory: () => invoke("choose_directory"),
   chooseProgram: () => invoke("choose_program"),
   openLink: (index) => invoke("open_link", { index }),
+};
+
+/** The window has no frame from the system. In a browser, the tab has one. */
+export const windowControls = {
+  minimize: async () => (isTauri() ? getCurrentWindow().minimize() : undefined),
+  maximize: async () => (isTauri() ? getCurrentWindow().toggleMaximize() : undefined),
+  close: async () => (isTauri() ? getCurrentWindow().close() : undefined),
 };
 
 /** In an ordinary browser, the page works with invented servers. */
