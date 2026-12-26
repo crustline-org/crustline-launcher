@@ -10,11 +10,14 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
+use crustline_client::helper::VARIABLE;
 use crustline_core::record::{Network, SubjectId};
 use crustline_net::hub::HubAddress;
 use crustline_net::outgoing::AddressRange;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use url::Url;
+
+use crate::layers::{Environment, Preset};
 
 pub const FILE: &str = "brand.json";
 const MAX_PICTURE: u64 = 8 * 1024 * 1024;
@@ -91,6 +94,37 @@ pub enum Start {
         #[serde(default)]
         setup: Option<PathBuf>,
     },
+    /// A game for another system, in a compatibility layer. The player brings
+    /// both.
+    Layer {
+        /// Name of the game's file in the folder that the player chooses.
+        program: PathBuf,
+        /// Library beside the launcher that brings Crustline into the game.
+        #[serde(default)]
+        module: Option<PathBuf>,
+        /// For the module.
+        #[serde(default)]
+        environment: Environment,
+        /// For layers that are not in `layers`.
+        #[serde(default = "usual_arguments")]
+        arguments: Vec<String>,
+        layers: Vec<Preset>,
+        #[serde(default)]
+        setup: Option<PathBuf>,
+    },
+}
+
+impl Start {
+    pub fn setup(&self) -> Option<&Path> {
+        match self {
+            Self::SanAndreas => None,
+            Self::Program { setup, .. } | Self::Layer { setup, .. } => setup.as_deref(),
+        }
+    }
+}
+
+fn usual_arguments() -> Vec<String> {
+    vec!["run".into(), "{game}".into()]
 }
 
 /// What the interface may know.
@@ -108,6 +142,7 @@ pub struct Look {
     pub has_own_servers: bool,
     /// The player has to say where the game is, or can do so.
     pub asks_for_game: bool,
+    pub uses_layers: bool,
 }
 
 impl Brand {
@@ -152,14 +187,34 @@ impl Brand {
         }
         ensure!(!self.game.id.is_empty(), "\"game\": \"id\" is empty");
         let mut files: Vec<_> = self.logo.iter().chain(&self.background).collect();
-        if let Start::Program {
-            program,
-            directory,
-            setup,
-            ..
-        } = &self.game.start
-        {
-            files.extend([program].into_iter().chain(directory).chain(setup));
+        match &self.game.start {
+            Start::SanAndreas => {}
+            Start::Program {
+                program,
+                directory,
+                setup,
+                ..
+            } => files.extend([program].into_iter().chain(directory).chain(setup)),
+            Start::Layer {
+                program,
+                module,
+                environment,
+                layers,
+                setup,
+                ..
+            } => {
+                files.extend([program].into_iter().chain(module).chain(setup));
+                check_variables(environment.keys())?;
+                for layer in layers {
+                    files.extend([&layer.program].into_iter().chain(&layer.with));
+                    check_variables(layer.environment.keys().chain(&layer.modules_variable))?;
+                    ensure!(
+                        !layer.unpacked || layer.program.components().count() > 1,
+                        "the program of the layer {:?} names no folder",
+                        layer.name
+                    );
+                }
+            }
         }
         for file in files {
             let mut parts = file.components();
@@ -188,11 +243,25 @@ impl Brand {
             is_configured: self.network.is_some(),
             has_own_servers: !self.servers.is_empty(),
             asks_for_game: match &self.game.start {
-                Start::SanAndreas => true,
+                Start::SanAndreas | Start::Layer { .. } => true,
                 Start::Program { directory, .. } => directory.is_none(),
             },
+            uses_layers: matches!(self.game.start, Start::Layer { .. }),
         })
     }
+}
+
+fn check_variables<'a>(names: impl Iterator<Item = &'a String>) -> Result<()> {
+    for name in names {
+        let is_plain = |c: u8| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_';
+        ensure!(
+            !name.is_empty() && name.bytes().all(is_plain),
+            "the variable {name:?} has other signs than A to Z, 0 to 9 and _"
+        );
+        // It holds the password for the session.
+        ensure!(name != VARIABLE, "the launcher itself sets {VARIABLE}");
+    }
+    Ok(())
 }
 
 fn data_address(path: &Path) -> Result<String> {
@@ -278,6 +347,46 @@ mod tests {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../brand");
         let look = Brand::read(&directory).unwrap().look(&directory).unwrap();
         assert!(look.logo.unwrap().starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn mistakes_in_layers_are_named() {
+        type Change = fn(&mut Value);
+        let read = |change: Change| {
+            read(|brand| {
+                let layer = json!({ "name": "One", "program": "One/one.exe", "arguments": [] });
+                let mut start =
+                    json!({ "kind": "layer", "program": "game.exe", "layers": [layer] });
+                change(&mut start);
+                brand["game"]["start"] = start;
+            })
+        };
+        assert!(read(|_| {}).is_ok());
+        let cases: [(Change, &str); 4] = [
+            (
+                |start| start["module"] = json!("../module.dll"),
+                "../module.dll",
+            ),
+            (
+                |start| start["environment"] = json!({ "CRUSTLINE_SESSION": "" }),
+                "CRUSTLINE_SESSION",
+            ),
+            (
+                |start| start["layers"][0]["modules_variable"] = json!("a=b"),
+                "a=b",
+            ),
+            (
+                |start| {
+                    start["layers"][0]["unpacked"] = json!(true);
+                    start["layers"][0]["program"] = json!("one.exe");
+                },
+                "names no folder",
+            ),
+        ];
+        for (change, expected) in cases {
+            let error = read(change).unwrap_err();
+            assert!(format!("{error:#}").contains(expected), "{error:#}");
+        }
     }
 
     #[test]

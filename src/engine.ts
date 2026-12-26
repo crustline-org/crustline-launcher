@@ -11,13 +11,25 @@ export interface Look {
   is_configured: boolean;
   has_own_servers: boolean;
   asks_for_game: boolean;
+  uses_layers: boolean;
 }
 
 export interface Settings {
   nickname: string;
   language: string | null;
   game_directory: string | null;
+  layer: string | null;
+  added_layers: string[];
   phrase_saved: boolean;
+}
+
+/** A compatibility layer on this computer. */
+export interface Layer {
+  program: string;
+  name: string;
+  note: string;
+  is_ready: boolean;
+  is_chosen: boolean;
 }
 
 export interface Player {
@@ -57,9 +69,11 @@ export interface Engine {
   restorePlayer(phrase: string): Promise<void>;
   phrase(): Promise<string>;
   changeSettings(settings: Settings): Promise<void>;
+  layers(): Promise<Layer[]>;
   servers(): Promise<ServerList>;
   play(server: string, acceptUnknown: boolean, onStage: (stage: Stage) => void): Promise<void>;
   chooseDirectory(): Promise<string | null>;
+  chooseProgram(): Promise<string | null>;
   openLink(index: number): Promise<void>;
 }
 
@@ -70,10 +84,12 @@ const real: Engine = {
   restorePlayer: (phrase) => invoke("restore_player", { phrase }),
   phrase: () => invoke("phrase"),
   changeSettings: (settings) => invoke("change_settings", { settings }),
+  layers: () => invoke("layers"),
   servers: () => invoke("servers"),
   play: (server, acceptUnknown, onStage) =>
     invoke("play", { server, acceptUnknown, onStage: new Channel(onStage) }),
   chooseDirectory: () => invoke("choose_directory"),
+  chooseProgram: () => invoke("choose_program"),
   openLink: (index) => invoke("open_link", { index }),
 };
 

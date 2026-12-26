@@ -1,5 +1,5 @@
 import { el } from "./dom";
-import type { Engine, Look, Player, Problem } from "./engine";
+import type { Engine, Layer, Look, Player, Problem } from "./engine";
 import { toProblem } from "./engine";
 import { chooseLanguage, describe, LANGUAGES, t } from "./texts";
 
@@ -161,7 +161,8 @@ export async function showPhrase(engine: Engine): Promise<void> {
 }
 
 /** Resolves with true if something was changed. */
-export function showSettings(engine: Engine, look: Look, player: Player): Promise<boolean> {
+export async function showSettings(engine: Engine, look: Look, player: Player): Promise<boolean> {
+  const layers = look.uses_layers ? await engine.layers() : [];
   return new Promise((resolve) => {
     const { body, close } = openDialog(t("settings"), true, () => resolve(false));
     const finish = (isChanged: boolean) => {
@@ -184,6 +185,29 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
       settings.game_directory = chosen;
       directory.textContent = chosen;
     };
+    const layer = el("select", { "aria-label": t("settings.layer") });
+    const layerOption = ({ program, name, note, is_ready }: Omit<Layer, "is_chosen">) => {
+      const text = [name, note, !is_ready && t("settings.layer_gone")].filter(Boolean).join(" · ");
+      return el("option", { value: program, title: program }, text);
+    };
+    layer.append(...layers.map(layerOption));
+    if (layers.length === 0) layer.append(el("option", { value: "" }, t("settings.layer_none")));
+    layer.value = layers.find(({ is_chosen }) => is_chosen)?.program ?? settings.layer ?? "";
+    layer.addEventListener("change", () => {
+      settings.layer = layer.value || null;
+    });
+    const addLayer = async () => {
+      const program = await engine.chooseProgram();
+      if (program === null) return;
+      const isKnown = [...layer.options].some((option) => option.value === program);
+      if (!isKnown) {
+        settings.added_layers = [...settings.added_layers, program];
+        const name = program.split(/[\\/]/).at(-1)!;
+        layer.append(layerOption({ program, name, note: "", is_ready: true }));
+      }
+      settings.layer = program;
+      layer.value = program;
+    };
     const form = el(
       "form",
       {},
@@ -200,6 +224,19 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
             directory,
             el("button", { type: "button", onclick: choose }, t("settings.choose")),
           ),
+        ),
+      look.uses_layers &&
+        el(
+          "div",
+          { class: "field" },
+          t("settings.layer"),
+          el(
+            "div",
+            { class: "row" },
+            layer,
+            el("button", { type: "button", onclick: addLayer }, t("settings.add")),
+          ),
+          el("p", { class: "hint" }, t("settings.layer_hint")),
         ),
       player.exists &&
         el(

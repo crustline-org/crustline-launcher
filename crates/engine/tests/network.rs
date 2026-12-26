@@ -244,3 +244,54 @@ async fn problems_with_the_game_are_told_apart() {
     let error = engine.play(&world.server, false, |_| {}).await.unwrap_err();
     assert_eq!(error.code, Code::GameMissing);
 }
+
+#[tokio::test]
+#[ignore = "needs CRUSTLINE_PROGRAMS"]
+async fn a_game_starts_in_the_layer_that_the_player_has_chosen() {
+    let world = World::start("exit 9");
+    let path = world.launcher.path();
+    let mut brand: Value =
+        serde_json::from_slice(&fs::read(path.join("brand/brand.json")).unwrap()).unwrap();
+    brand["game"]["start"] = json!({
+        "kind": "layer", "program": "title.bin", "module": "module/owner.so",
+        "environment": { "OWNER_TITLE": "{game}" },
+        "layers": [{
+            "name": "Layer", "program": "Layer/bin/layer", "unpacked": true,
+            "arguments": ["run", "{game}"], "modules_variable": "LAYER_MODULES",
+        }],
+    });
+    world.brand(&brand);
+    let engine = world.engine();
+    choose_nickname(&engine).await;
+    engine.create_player().await.unwrap();
+    let play = || engine.play(&world.server, false, |_| {});
+    assert_eq!(play().await.unwrap_err().code, Code::LayerMissing);
+
+    let layer = path.join("tools/layer-2.0/bin/layer");
+    fs::create_dir_all(layer.parent().unwrap()).unwrap();
+    let script = r#"#!/bin/sh
+        printf '%s\n' "$@" "$OWNER_TITLE" "$LAYER_MODULES" "${CRUSTLINE_SESSION:+session}" > seen
+    "#;
+    fs::write(&layer, script).unwrap();
+    fs::set_permissions(&layer, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(play().await.unwrap_err().code, Code::LayerMissing);
+    let mut settings = engine.player().await.unwrap().settings;
+    settings.added_layers = vec![layer.clone()];
+    settings.game_directory = Some(world.game(""));
+    engine.change_settings(&settings).await.unwrap();
+    let layers = engine.layers().await.unwrap();
+    assert_eq!((layers.len(), layers[0].name.as_str()), (1, "Layer"));
+    assert!(layers[0].is_chosen && layers[0].is_ready);
+
+    assert_eq!(play().await.unwrap_err().code, Code::GameMissing);
+    fs::write(world.game("title.bin"), "").unwrap();
+    fs::create_dir(path.join("module")).unwrap();
+    fs::write(path.join("module/owner.so"), "").unwrap();
+    wait_for_servers(&engine).await;
+    play().await.unwrap();
+    let seen = fs::read_to_string(layer.with_file_name("seen")).unwrap();
+    let title = world.game("title.bin").display().to_string();
+    let modules = path.join("module").display().to_string();
+    let expected = ["run", &title, &title, &modules, "session"];
+    assert_eq!(seen.lines().collect::<Vec<_>>(), expected);
+}

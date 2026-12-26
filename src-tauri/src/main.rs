@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use crustline_launcher_engine::brand::Look;
-use crustline_launcher_engine::{Code, Engine, List, Player, Problem, Settings, Stage};
+use crustline_launcher_engine::{Code, Engine, Layer, List, Player, Problem, Settings, Stage};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -70,6 +70,11 @@ async fn change_settings(launcher: State<'_, Launcher>, settings: Settings) -> R
 }
 
 #[tauri::command]
+async fn layers(launcher: State<'_, Launcher>) -> Result<Vec<Layer>> {
+    launcher.engine()?.layers().await
+}
+
+#[tauri::command]
 async fn servers(launcher: State<'_, Launcher>) -> Result<List> {
     launcher.engine()?.servers().await
 }
@@ -96,6 +101,15 @@ async fn choose_directory(app: AppHandle) -> Option<PathBuf> {
     // This command runs beside the main thread, which a dialog must not block.
     let chosen = app.dialog().file().blocking_pick_folder()?;
     chosen.into_path().ok()
+}
+
+/// Lets the player choose the program of a compatibility layer.
+#[tauri::command]
+async fn choose_program(app: AppHandle) -> Option<PathBuf> {
+    let dialog = app.dialog().file();
+    #[cfg(windows)]
+    let dialog = dialog.add_filter("Program", &["exe"]);
+    dialog.blocking_pick_file()?.into_path().ok()
 }
 
 /// Opens a link of the brand in the browser. The page names it by its number
@@ -134,9 +148,11 @@ fn main() {
             restore_player,
             phrase,
             change_settings,
+            layers,
             servers,
             play,
             choose_directory,
+            choose_program,
             open_link
         ])
         .run(tauri::generate_context!())

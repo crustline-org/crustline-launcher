@@ -17,6 +17,7 @@ use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
 use crate::brand::{Brand, Look, Start, parse_id};
+use crate::layers::{self, Shown};
 use crate::play::{self, Places, Stage};
 use crate::problem::{Code, Problem, Result};
 use crate::protection;
@@ -57,11 +58,9 @@ impl Engine {
         let directory = brand;
         let brand = Brand::read(directory)?;
         let look = brand.look(directory)?;
-        let mut setup = match &brand.game.start {
-            Start::Program {
-                setup: Some(file), ..
-            } => read_setup(&directory.join(file))?,
-            _ => Setup::default(),
+        let mut setup = match brand.game.start.setup() {
+            Some(file) => read_setup(&directory.join(file))?,
+            None => Setup::default(),
         };
         let has_setup = setup != Setup::default();
         setup.game.get_or_insert_with(|| brand.game.id.clone());
@@ -135,6 +134,24 @@ impl Engine {
         Ok(())
     }
 
+    /// The compatibility layers on this computer. Empty if the game needs none.
+    pub async fn layers(&self) -> Result<Vec<Shown>> {
+        let Start::Layer {
+            layers: presets, ..
+        } = &self.brand.game.start
+        else {
+            return Ok(Vec::new());
+        };
+        let _files = self.files.lock().await;
+        let settings = self.settings()?;
+        let places = Places::new(&self.program, &settings);
+        let layers = layers::list(presets, &places.layers(), &settings.added_layers);
+        let chosen = layers::chosen(&layers, places.layer);
+        let is_chosen = |layer| chosen.is_some_and(|chosen| chosen == layer);
+        let shown = layers.iter().map(|layer| layer.show(is_chosen(layer)));
+        Ok(shown.collect())
+    }
+
     /// The servers from the Hubs and those that the player has joined.
     pub async fn servers(&self) -> Result<List> {
         self.network()?;
@@ -181,29 +198,23 @@ impl Engine {
         let nickname = &settings.nickname;
         play::check_nickname(nickname)?;
         let mut profile = self.profile()?;
-        let places = Places {
-            program: &self.program,
-            game: settings.game_directory.as_deref(),
-        };
         // Whoever has no game does not have to visit the server.
-        let program = play::program(&self.brand, &places)?;
+        let places = Places::new(&self.program, &settings);
+        let prepared = play::prepare(&self.brand, &places)?;
         on_stage(Stage::SigningIn);
         let mut hubs = self.hubs()?;
         let visited = play::sign_in(&mut profile, &mut hubs, server, nickname).await?;
         let accept_unknown = accept_unknown || !self.has_setup;
         play::check_fit(&self.brand, &self.setup, &visited, accept_unknown)?;
         on_stage(Stage::Starting);
-        match (&self.brand.game.start, program) {
-            (Start::Program { arguments, .. }, Some(program)) => {
+        match prepared {
+            Some(prepared) => {
                 hubs.remember(visited.joined.hubs).await;
                 // The player can look at the list while the game runs.
                 drop(files);
-                play::run_program(
-                    &program, arguments, &profile, &hubs, server, nickname, on_stage,
-                )
-                .await
+                play::run(prepared, &profile, &hubs, server, nickname, on_stage).await
             }
-            _ => {
+            None => {
                 let game = settings.game_directory.as_deref();
                 play::start_san_andreas(&visited, &hubs, game).await?;
                 hubs.remember(visited.joined.hubs).await;

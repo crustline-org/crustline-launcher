@@ -16,6 +16,11 @@ pub struct Settings {
     pub language: Option<String>,
     /// Where the game is, if the launcher does not come with it.
     pub game_directory: Option<PathBuf>,
+    /// Program of the compatibility layer that the player has chosen. Without
+    /// it, the first one that is found is used.
+    pub layer: Option<PathBuf>,
+    /// Programs of layers that the player has added.
+    pub added_layers: Vec<PathBuf>,
     /// The player says that the recovery phrase is written down.
     pub phrase_saved: bool,
 }
