@@ -6,7 +6,7 @@
 
 **A launcher for game servers on [Crustline](https://github.com/crustline-org/crustline-core).** Players see your servers, sign in without a password and start the game with one click.
 
-Use it as it is, put your name and colours on it, or take only the parts you like. No service of ours stands between you and your players.
+It is an example of what the technology can do, and small on purpose: it finds servers, signs in and starts the game. Use it as it is, put your name and colours on it, or take only the parts you like. No service of ours stands between you and your players.
 
 > [!IMPORTANT]
 > **This is an early version.** The launcher finds servers, signs in and starts games in our automatic checks. Nobody has played San Andreas through it yet. See [what is missing](#what-is-missing).
@@ -21,7 +21,7 @@ Download it from the [releases](https://github.com/crustline-org/crustline-launc
 | Debian 12, Ubuntu 22.04 and newer | `…_amd64.deb` |
 | Other Linux systems | `…_amd64.AppImage`. Make it executable and open it |
 
-**The game is yours.** The launcher contains no game and downloads none. It looks for the one you have installed on your disks, and you can also choose the folder in the settings.
+**The game is yours.** The launcher contains no game and downloads none. You choose the folder of yours in the settings, unless SA-MP already knows it.
 
 | Game | Windows | Linux |
 |---|---|---|
@@ -32,7 +32,6 @@ Download it from the [releases](https://github.com/crustline-org/crustline-launc
 
 - **No account.** A key on the computer takes its place. Every server recognizes the player by it, and no two servers see the same one.
 - **24 words instead of "forgot password".** They bring the player to another computer.
-- **The game is found by itself**, wherever it is on the computer.
 - **A list that nobody can switch off.** It comes from several independent Hubs. Servers that the player knows work even if all Hubs are gone.
 - **Favourites, recent servers and bans** at hand, and filters by language, mode and compatibility.
 - **Clear answers.** A ban shows its reason. A server that needs another version of the game says so before the start.
@@ -93,7 +92,7 @@ flowchart LR
 
 - **The engine does the work**, and the window only shows it. The rules of the network come from the same library as the terminal program, so there is only one place to check them.
 - **The key stays in the service** on Windows, and in the engine on Linux. The game gets a token or a proof for one server, never the key. Only on Linux, the window of the launcher sees the recovery phrase while it is shown.
-- **The window loads nothing from the internet.** It can call at most sixteen commands of the engine, and move and close itself. Pictures of servers are drawn from their ids.
+- **The window loads nothing from the internet.** It can call at most fourteen commands of the engine, and move and close itself. Pictures of servers are drawn from their ids.
 - **What servers say about themselves is text**, never HTML, and characters that could disturb the list are removed.
 
 ## What is missing

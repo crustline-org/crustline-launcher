@@ -43,8 +43,6 @@ pub enum Code {
     UnknownFit,
     GameMissing,
     GameFailed,
-    /// No compatibility layer is installed, or the chosen one is gone.
-    LayerMissing,
     /// Another game is being started or is running.
     Busy,
     Other,

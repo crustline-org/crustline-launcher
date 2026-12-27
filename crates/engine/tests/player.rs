@@ -93,3 +93,31 @@ async fn settings_are_kept_and_checked() {
     engine.change_settings(&settings).await.unwrap();
     assert_eq!(engine.player().await.unwrap().settings, settings);
 }
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn the_player_says_where_the_game_is() {
+    let directory = tempfile::tempdir().unwrap();
+    let engine = engine(directory.path(), Some("0011223344556677"));
+    engine.create_player().await.unwrap();
+    // It is not looked for, wherever it is.
+    let folder = directory.path().join("Games/Title");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("game"), "").unwrap();
+    assert_eq!(engine.game_directory().await.unwrap(), None);
+    let mut settings = Settings {
+        nickname: "Alex_Rivers".into(),
+        ..Settings::default()
+    };
+    engine.change_settings(&settings).await.unwrap();
+    let server = "00".repeat(32);
+    let error = engine.play(&server, false, |_| {}).await.unwrap_err();
+    assert_eq!(error.code, Code::GameMissing);
+
+    settings.game_directory = Some(folder.clone());
+    engine.change_settings(&settings).await.unwrap();
+    assert_eq!(engine.game_directory().await.unwrap(), Some(folder.clone()));
+    // A folder without the game does not count.
+    fs::remove_file(folder.join("game")).unwrap();
+    assert_eq!(engine.game_directory().await.unwrap(), None);
+}

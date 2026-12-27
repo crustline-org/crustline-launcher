@@ -18,10 +18,7 @@ use tokio::process::Command;
 
 use crate::brand::{Brand, Start};
 use crate::game::file_in;
-use crate::layers;
-use crate::module::start_with;
 use crate::problem::{Code, Problem, Result};
-use crate::settings::Settings;
 use crate::text::clean;
 
 /// What the player waits for.
@@ -38,31 +35,8 @@ pub enum Stage {
 pub struct Places<'a> {
     /// Beside the launcher.
     pub program: &'a Path,
-    /// The folder that was found or chosen.
+    /// The folder of the game, if it is known.
     pub game: Option<&'a Path>,
-    pub layer: Option<&'a Path>,
-    /// Programs of layers outside the usual folders.
-    pub added_layers: &'a [PathBuf],
-}
-
-impl<'a> Places<'a> {
-    pub fn new(
-        program: &'a Path,
-        settings: &'a Settings,
-        game: Option<&'a Path>,
-        layers: &'a [PathBuf],
-    ) -> Self {
-        Self {
-            program,
-            game,
-            layer: settings.layer.as_deref(),
-            added_layers: layers,
-        }
-    }
-
-    pub fn layers(&self) -> layers::Places {
-        layers::Places::of_this_computer(self.program, self.game)
-    }
 }
 
 pub fn check_nickname(nickname: &str) -> Result<()> {
@@ -105,15 +79,8 @@ pub fn check_fit(brand: &Brand, setup: &Setup, visited: &Visited, accept: bool) 
     }
 }
 
-/// A game that is ready to start.
-pub struct Prepared {
-    command: Command,
-    /// A module that the launcher has to load, because the layer cannot.
-    module: Option<PathBuf>,
-}
-
 /// Looks whether everything is there. For San Andreas, the library does that.
-pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
+pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Command>> {
     match &brand.game.start {
         Start::SanAndreas => Ok(None),
         Start::Program {
@@ -128,42 +95,7 @@ pub fn prepare(brand: &Brand, places: &Places<'_>) -> Result<Option<Prepared>> {
             };
             let mut command = Command::new(existing(&directory, program)?);
             command.args(arguments).current_dir(directory);
-            Ok(Some(Prepared {
-                command,
-                module: None,
-            }))
-        }
-        Start::Layer {
-            program,
-            module,
-            environment,
-            arguments,
-            layers: presets,
-            ..
-        } => {
-            let layers = layers::list(presets, &places.layers(), places.added_layers);
-            let layer = layers::chosen(&layers, places.layer).ok_or(Code::LayerMissing)?;
-            if !layers::is_program(&layer.program) {
-                return Err(Problem::new(Code::LayerMissing, layer.program.display()));
-            }
-            let game = existing(places.game.ok_or(Code::GameMissing)?, program)?;
-            let mut command = Command::new(&layer.program);
-            command
-                .args(layer.arguments(arguments, &game))
-                .envs(layer.environment(environment, &game));
-            if let Some(directory) = layer.program.parent() {
-                command.current_dir(directory);
-            }
-            let module = module.as_ref();
-            let module = module.map(|module| existing(places.program, module));
-            let mut module = module.transpose()?;
-            if let Some(variable) = layer.modules_variable()
-                && let Some(directory) = module.as_deref().and_then(Path::parent)
-            {
-                command.env(variable, directory);
-                module = None;
-            }
-            Ok(Some(Prepared { command, module }))
+            Ok(Some(command))
         }
     }
 }
@@ -192,21 +124,14 @@ pub async fn start_san_andreas(visited: &Visited, hubs: &Hubs, game: Option<&Pat
 /// Runs a game that contains the Crustline library until it ends.
 /// `guide` lets the game show the list of servers and move to another one.
 pub async fn run(
-    prepared: Prepared,
+    mut command: Command,
     visit: Visit,
     guide: Arc<dyn Guide>,
     on_stage: impl Fn(Stage),
 ) -> Result<()> {
     let session = Helper::new(visit).with_guide(guide).start().await?;
-    let Prepared {
-        mut command,
-        module,
-    } = prepared;
     command.env(VARIABLE, session);
-    let started = match module {
-        Some(module) => start_with(&mut command, &module),
-        None => command.spawn(),
-    };
+    let started = command.spawn();
     let mut child = started.map_err(|error| Problem::new(Code::GameFailed, error))?;
     on_stage(Stage::Running);
     let status = child.wait().await.context("cannot watch the game")?;

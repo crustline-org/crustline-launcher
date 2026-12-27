@@ -5,7 +5,7 @@ import { art } from "./art";
 import { browse, choices, inView, NO_WISHES, type Order, type View } from "./browse";
 import { playDialog, problemView, showPhrase, showSettings, welcome } from "./dialogs";
 import { el } from "./dom";
-import type { Engine, Layer, Look, Player, Server, ServerList } from "./engine";
+import type { Engine, Look, Player, Server, ServerList } from "./engine";
 import { connect, toProblem, windowControls } from "./engine";
 import { flag, languageName } from "./flags";
 import { icon, type Icon } from "./icons";
@@ -63,9 +63,7 @@ class Launcher {
   private list: ServerList | null = null;
   private wishes = { ...NO_WISHES };
   private selected: string | null = null;
-  /** `undefined` while they are looked for. */
-  private layers: Layer[] | undefined;
-  /** The folder of the game, `null` without one, `undefined` while it is looked for. */
+  /** The folder of the game, `null` without one, `undefined` before the engine has answered. */
   private game: string | null | undefined;
   private isLoading = false;
   private readonly pings = new Map<string, number | null>();
@@ -94,7 +92,7 @@ class Launcher {
       return;
     }
     void this.refresh();
-    void this.findGame();
+    void this.checkGame();
     setInterval(() => {
       if (!document.hidden) void this.refresh();
     }, REFRESH_MS);
@@ -119,15 +117,12 @@ class Launcher {
     this.setLanguage();
     this.draw();
     if (this.player.state !== "ready") return this.welcome();
-    await this.findGame();
+    await this.checkGame();
   }
 
-  private async findGame() {
+  private async checkGame() {
     if (!this.look.asks_for_game) return;
-    this.game = await this.engine.findGame(false).catch(() => null);
-    this.drawCard();
-    if (!this.look.uses_layers) return;
-    this.layers = await this.engine.layers(false).catch(() => []);
+    this.game = await this.engine.gameDirectory().catch(() => null);
     this.drawCard();
   }
 
@@ -423,26 +418,17 @@ class Launcher {
       no: () => check("bad", t("fit.no"), server.reasons.join("; ")),
       unknown: () => check("open", t("fit.unknown"), t("fit.unknown_text")),
     };
-    const layer = this.layers?.find(({ is_chosen }) => is_chosen);
-    const layerLine = !this.layers
-      ? check("open", t("layer.searching"), "")
-      : layer?.is_ready
-        ? check("good", t("layer.found"), layer.name)
-        : check("bad", t("layer.missing"), t("layer.missing_text"));
     const gameLine =
-      this.game === undefined
-        ? check("open", t("game.searching"), "")
-        : this.game === null
-          ? check("bad", t("game.missing"), t("game.missing_text"))
-          : check("good", t("game.found"), this.game);
+      this.game === null
+        ? check("bad", t("game.missing"), t("game.missing_text"))
+        : check("good", t("game.found"), this.game ?? "");
     const ban = server.ban;
     const chipLine = this.player.has_chip
       ? check("good", t("chip.found"), "")
       : check("bad", t("chip.missing"), t("chip.missing_text"));
     return [
-      ...(this.look.asks_for_game ? [gameLine] : []),
+      ...(this.look.asks_for_game && this.game !== undefined ? [gameLine] : []),
       lines[server.fit](),
-      ...(this.look.uses_layers ? [layerLine] : []),
       ...(this.player.in_service ? [chipLine] : []),
       ban
         ? check("bad", t("ban.yes", { date: new Date(ban.at).toLocaleDateString(lang) }), ban.text)

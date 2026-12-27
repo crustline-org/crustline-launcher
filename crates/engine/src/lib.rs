@@ -7,8 +7,6 @@ pub mod brand;
 mod engine;
 mod game;
 mod history;
-mod layers;
-mod module;
 mod play;
 mod problem;
 mod protection;
@@ -18,7 +16,6 @@ mod settings;
 mod text;
 
 pub use engine::{Engine, Player, PlayerState};
-pub use layers::Shown as Layer;
 pub use play::Stage;
 pub use problem::{Code, Problem};
 pub use servers::{Fit, List, Server};
