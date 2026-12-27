@@ -1,5 +1,5 @@
 import { el } from "./dom";
-import type { Engine, Layer, Look, Player, Problem } from "./engine";
+import type { Engine, Look, Player, Problem } from "./engine";
 import { toProblem } from "./engine";
 import { chooseLanguage, describe, LANGUAGES, t } from "./texts";
 
@@ -189,53 +189,17 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
     );
     language.value = settings.language ?? "";
     const directory = el("output", {}, settings.game_directory ?? "");
-    const find = async (again: boolean) => {
-      directory.textContent = t("game.searching");
-      const found = await engine.findGame(again).catch(() => null);
+    const show = async () => {
+      const known = await engine.gameDirectory().catch(() => null);
       // The player may have chosen a folder in the meantime.
-      directory.textContent = settings.game_directory ?? found ?? t("game.missing");
+      directory.textContent = settings.game_directory ?? known ?? t("game.missing");
     };
-    if (look.asks_for_game && settings.game_directory === null) void find(false);
-    const findAgain = () => {
-      settings.game_directory = null;
-      void find(true);
-    };
+    if (look.asks_for_game && settings.game_directory === null) void show();
     const choose = async () => {
       const chosen = await engine.chooseDirectory();
       if (chosen === null) return;
       settings.game_directory = chosen;
       directory.textContent = chosen;
-    };
-    const layer = el("select", { "aria-label": t("settings.layer") });
-    const layerOption = ({ program, name, note, is_ready }: Omit<Layer, "is_chosen">) => {
-      const text = [name, note, !is_ready && t("settings.layer_gone")].filter(Boolean).join(" · ");
-      return el("option", { value: program, title: program }, text);
-    };
-    const findLayers = async (again: boolean) => {
-      layer.replaceChildren(el("option", { value: "" }, t("layer.searching")));
-      const layers = await engine.layers(again).catch(() => []);
-      // The player may have added one in the meantime.
-      const added = [...layer.options].filter((option) => option.value === settings.layer && option.value);
-      const isListed = layers.some(({ program }) => program === settings.layer);
-      layer.replaceChildren(...layers.map(layerOption), ...(isListed ? [] : added));
-      if (layer.length === 0) layer.append(el("option", { value: "" }, t("settings.layer_none")));
-      layer.value = settings.layer ?? layers.find(({ is_chosen }) => is_chosen)?.program ?? "";
-    };
-    if (look.uses_layers) void findLayers(false);
-    layer.addEventListener("change", () => {
-      settings.layer = layer.value || null;
-    });
-    const addLayer = async () => {
-      const program = await engine.chooseProgram();
-      if (program === null) return;
-      const isKnown = [...layer.options].some((option) => option.value === program);
-      if (!isKnown) {
-        settings.added_layers = [...settings.added_layers, program];
-        const name = program.split(/[\\/]/).at(-1)!;
-        layer.append(layerOption({ program, name, note: "", is_ready: true }));
-      }
-      settings.layer = program;
-      layer.value = program;
     };
     const form = el(
       "form",
@@ -251,23 +215,8 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
             "div",
             { class: "row" },
             directory,
-            el("button", { type: "button", onclick: findAgain }, t("settings.find")),
             el("button", { type: "button", onclick: choose }, t("settings.choose")),
           ),
-        ),
-      look.uses_layers &&
-        el(
-          "div",
-          { class: "field" },
-          t("settings.layer"),
-          el(
-            "div",
-            { class: "row" },
-            layer,
-            el("button", { type: "button", onclick: () => void findLayers(true) }, t("settings.find")),
-            el("button", { type: "button", onclick: addLayer }, t("settings.add")),
-          ),
-          el("p", { class: "hint" }, t("settings.layer_hint")),
         ),
       player.exists &&
         el(

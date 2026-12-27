@@ -26,9 +26,8 @@ use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 use crate::brand::{Brand, Look, Start, parse_id};
-use crate::game::{self, file_in};
+use crate::game::file_in;
 use crate::history::History;
-use crate::layers::{self, Preset, Shown};
 use crate::play::{self, Places, Stage};
 use crate::problem::{Code, Problem, Result};
 use crate::protection;
@@ -162,92 +161,21 @@ impl Engine {
         Ok(())
     }
 
-    /// The folder of the game that the player has installed. It is searched
-    /// for if it is not known yet or `again`, which can take some seconds.
-    pub async fn find_game(&self, again: bool) -> Result<Option<PathBuf>> {
-        let Some(wanted) = self.brand.game.wanted() else {
-            return Ok(None);
-        };
-        let known = {
-            let _files = self.files.lock().await;
-            self.known_game(&self.settings()?)
-        };
-        if known.is_some() && !again {
-            return Ok(known);
-        }
-        let wanted = wanted.to_owned();
-        let is_san_andreas = self.brand.game.start == Start::SanAndreas;
-        let search = move || {
-            let usual = is_san_andreas.then(usual_directory).flatten();
-            let usual = usual.filter(|folder| file_in(folder, &wanted).is_some());
-            usual.or_else(|| game::search(&wanted))
-        };
-        let found = tokio::task::spawn_blocking(search).await;
-        let found = found.context("the search was interrupted")?;
+    /// The folder of the game that the player has installed, if it is known.
+    pub async fn game_directory(&self) -> Result<Option<PathBuf>> {
         let _files = self.files.lock().await;
-        self.change_history(|history| history.game.clone_from(&found))?;
-        Ok(found)
+        Ok(self.known_game(&self.settings()?))
     }
 
-    /// What the player has chosen or else what was found, if the game is still
-    /// there.
+    /// What the player has chosen or else, for San Andreas, what its launcher
+    /// has noted down, if the game is still there.
     fn known_game(&self, settings: &Settings) -> Option<PathBuf> {
         let wanted = self.brand.game.wanted()?;
         let is_there = |folder: &PathBuf| file_in(folder, wanted).is_some();
+        let is_san_andreas = self.brand.game.start == Start::SanAndreas;
+        let usual = || is_san_andreas.then(usual_directory).flatten();
         let chosen = settings.game_directory.clone().filter(is_there);
-        let found = || History::read(&self.history_path()).game;
-        chosen.or_else(|| found().filter(is_there))
-    }
-
-    /// The compatibility layers on this computer. Empty if the game needs none.
-    /// If none is in the usual folders, or `again`, all disks are searched,
-    /// which can take some seconds.
-    pub async fn layers(&self, again: bool) -> Result<Vec<Shown>> {
-        let Start::Layer {
-            layers: presets, ..
-        } = &self.brand.game.start
-        else {
-            return Ok(Vec::new());
-        };
-        let known = self.known_layers(presets).await?;
-        if known.iter().any(|layer| layer.is_ready) && !again {
-            return Ok(known);
-        }
-        let presets_there = presets.clone();
-        let search = move || {
-            let files: Vec<_> = presets_there.iter().map(Preset::inner_path).collect();
-            let mut found = game::search_all(&files);
-            found.retain(|program| presets_there.iter().any(|preset| preset.fits(program)));
-            found
-        };
-        let found = tokio::task::spawn_blocking(search).await;
-        let found = found.context("the search was interrupted")?;
-        {
-            let _files = self.files.lock().await;
-            self.change_history(|history| history.layers = found)?;
-        }
-        self.known_layers(presets).await
-    }
-
-    async fn known_layers(&self, presets: &[Preset]) -> Result<Vec<Shown>> {
-        let _files = self.files.lock().await;
-        let settings = self.settings()?;
-        let game = self.known_game(&settings);
-        let layers = self.layer_programs(&settings);
-        let places = Places::new(&self.program, &settings, game.as_deref(), &layers);
-        let layers = layers::list(presets, &places.layers(), places.added_layers);
-        let chosen = layers::chosen(&layers, places.layer);
-        let is_chosen = |layer| chosen.is_some_and(|chosen| chosen == layer);
-        let shown = layers.iter().map(|layer| layer.show(is_chosen(layer)));
-        Ok(shown.collect())
-    }
-
-    /// Those that were found and those that the player has added.
-    fn layer_programs(&self, settings: &Settings) -> Vec<PathBuf> {
-        let mut programs = History::read(&self.history_path()).layers;
-        programs.retain(|program| program.is_file());
-        programs.extend(settings.added_layers.iter().cloned());
-        programs
+        chosen.or_else(|| usual().filter(is_there))
     }
 
     /// The servers from the Hubs and those that the player has joined.
@@ -327,8 +255,10 @@ impl Engine {
         let mut profile = self.profile()?;
         // Whoever has no game does not have to visit the server.
         let game = self.known_game(&settings);
-        let layers = self.layer_programs(&settings);
-        let places = Places::new(&self.program, &settings, game.as_deref(), &layers);
+        let places = Places {
+            program: &self.program,
+            game: game.as_deref(),
+        };
         let prepared = play::prepare(&self.brand, &places)?;
         on_stage(Stage::SigningIn);
         let mut hubs = self.hubs()?;

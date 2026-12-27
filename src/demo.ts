@@ -3,8 +3,7 @@
 //
 //   ?player        somebody has played before
 //   ?theme=blue    another theme, or light
-//   ?nogame        no game is installed
-//   ?layers        the game needs a compatibility layer
+//   ?nogame        the folder of the game is not known
 //   ?state=empty   no server is online
 //   ?state=offline no Hub answers
 //   ?play=CODE     starting a game fails with this problem
@@ -63,8 +62,6 @@ export function demo(options: URLSearchParams): Engine {
       nickname: options.has("player") ? "Alex_Rivers" : "",
       language: options.get("language"),
       game_directory: null,
-      layer: null,
-      added_layers: [],
       phrase_saved: options.has("player"),
     },
   };
@@ -89,7 +86,6 @@ export function demo(options: URLSearchParams): Engine {
         is_configured: state !== "unconfigured",
         has_own_servers: false,
         asks_for_game: true,
-        uses_layers: options.has("layers"),
       };
     },
     player: () => after(player, 0),
@@ -143,24 +139,7 @@ export function demo(options: URLSearchParams): Engine {
       onStage("running");
       await after(null, 2000);
     },
-    findGame: () => after(player.settings.game_directory ?? (options.has("nogame") ? null : "D:\\Games\\GTA San Andreas"), 1200),
-    layers: async () => {
-      const found = [
-        { program: "C:\\Programs\\Example\\example.exe", name: "Example Layer", note: "NVIDIA", is_ready: true },
-        { program: "D:\\Other-1.2\\other.exe", name: "Other Layer", note: "", is_ready: true },
-      ];
-      const added = player.settings.added_layers.map((program) => ({
-        program,
-        name: program.split("\\").at(-1)!.replace(/\.exe$/, ""),
-        note: "",
-        is_ready: false,
-      }));
-      const layers = options.get("layers") === "none" ? added : [...found, ...added];
-      const chosen = player.settings.layer ?? layers[0]?.program;
-      await after(null, 800);
-      return layers.map((layer) => ({ ...layer, is_chosen: layer.program === chosen }));
-    },
-    chooseProgram: async () => "D:\\Tools\\mine.exe",
+    gameDirectory: () => after(player.settings.game_directory ?? (options.has("nogame") ? null : "D:\\Games\\GTA San Andreas")),
     chooseDirectory: async () => "C:\\Games\\GTA San Andreas",
     openLink: async (index) => console.log(`link ${index}`),
   };
