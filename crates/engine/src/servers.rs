@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crustline_client::catalog;
+use crustline_client::catalog::{self, Catalog};
 use crustline_client::hubs::Found;
 use crustline_client::profile::Profile;
 use crustline_core::announcement::{Announcement, Endpoint, Purpose, Transport};
@@ -18,13 +18,29 @@ use crate::text::clean;
 #[derive(Clone, Debug, Serialize)]
 pub struct List {
     pub servers: Vec<Server>,
+    /// Those with a server in the list.
+    pub projects: Vec<Project>,
     /// How many Hubs were asked.
     pub asked: usize,
     /// Why the Hubs could not be read. The saved servers are there anyway.
     pub problem: Option<Problem>,
 }
 
-/// `name`, `players`, `max_players`, `languages`, `mode` and the text of a ban
+/// Several servers that belong together. Both sides have confirmed it, but the
+/// texts are the word of the project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub languages: Vec<String>,
+    pub mode: Option<String>,
+    pub summary: Option<String>,
+    pub picture: Option<String>,
+    /// The player likes the project as a whole.
+    pub is_favourite: bool,
+}
+
+/// `name`, `players`, `max_players`, `queue`, `languages`, `mode` and the text of a ban
 /// are the word of the server.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Server {
@@ -33,6 +49,12 @@ pub struct Server {
     /// `None` if no Hub lists the server at the moment.
     pub players: Option<u64>,
     pub max_players: Option<u64>,
+    /// How many wait for a free place.
+    pub queue: Option<u64>,
+    /// What it announces as its game, which says which module it needs.
+    pub game: String,
+    /// The project to which it belongs.
+    pub project: Option<String>,
     /// How many Hubs list it.
     pub hubs: usize,
     /// The player has joined before, so the server can be reached without a
@@ -42,6 +64,10 @@ pub struct Server {
     pub languages: Vec<String>,
     /// How it is played, such as `Roleplay`.
     pub mode: Option<String>,
+    /// What awaits the player, in one line.
+    pub summary: Option<String>,
+    /// SHA-256 of the picture for the list.
+    pub picture: Option<String>,
     pub is_favourite: bool,
     /// When the player was there last, in Unix milliseconds.
     pub played: Option<u64>,
@@ -67,8 +93,9 @@ pub fn list(
     history: &History,
     found: &Found,
 ) -> Vec<Server> {
+    let games = brand.game.ids();
     let is_wanted = |id: SubjectId, game: &str| {
-        game == brand.game.id && (brand.servers.is_empty() || brand.servers.contains(&id))
+        games.contains(&game) && (brand.servers.is_empty() || brand.servers.contains(&id))
     };
     let mut servers = BTreeMap::new();
     for (id, saved) in profile.iter().flat_map(|profile| profile.servers()) {
@@ -101,6 +128,28 @@ pub fn list(
     servers
 }
 
+/// The projects of these servers.
+pub fn projects(catalog: &Catalog, history: &History, servers: &[Server]) -> Vec<Project> {
+    let listed = catalog.projects.iter().map(|listed| {
+        let about = &listed.project.about;
+        let id = hex::encode(listed.id.0);
+        Project {
+            is_favourite: history.favourites.contains(&id),
+            id,
+            name: clean(&listed.project.name),
+            languages: about.languages.clone(),
+            mode: about.mode.as_deref().map(clean),
+            summary: about.summary.as_deref().map(clean),
+            picture: about.picture.map(|hash| hex::encode(hash.0)),
+        }
+    });
+    let is_shown = |project: &Project| {
+        let mut servers = servers.iter();
+        servers.any(|server| server.project.as_ref() == Some(&project.id))
+    };
+    listed.filter(is_shown).collect()
+}
+
 /// Where a server answers the sign-in, the preferred address first.
 pub fn sign_in_address(endpoints: &[Endpoint]) -> Option<(String, u16)> {
     let is_node = |endpoint: &&Endpoint| {
@@ -113,15 +162,21 @@ pub fn sign_in_address(endpoints: &[Endpoint]) -> Option<(String, u16)> {
 
 fn saved_server(id: SubjectId, announcement: &Announcement, setup: &Setup) -> Server {
     let (fit, reasons) = fit(announcement, setup);
+    let about = &announcement.about;
     Server {
         id: hex::encode(id.0),
         name: clean(&announcement.name),
         players: None,
         max_players: None,
+        queue: None,
+        game: announcement.game.clone(),
+        project: None,
         hubs: 0,
         is_saved: true,
-        languages: announcement.about.languages.clone(),
-        mode: announcement.about.mode.as_deref().map(clean),
+        languages: about.languages.clone(),
+        mode: about.mode.as_deref().map(clean),
+        summary: about.summary.as_deref().map(clean),
+        picture: about.picture.map(|hash| hex::encode(hash.0)),
         is_favourite: false,
         played: None,
         ban: None,
@@ -135,6 +190,8 @@ fn listed_server(server: &catalog::Server, setup: &Setup, is_saved: bool) -> Ser
     Server {
         players: Some(announcement.players),
         max_players: Some(announcement.max_players),
+        queue: Some(announcement.queue),
+        project: server.project.map(|id| hex::encode(id.0)),
         hubs: server.hubs.len(),
         is_saved,
         ..saved_server(server.id, announcement, setup)
@@ -144,7 +201,12 @@ fn listed_server(server: &catalog::Server, setup: &Setup, is_saved: bool) -> Ser
 fn fit(announcement: &Announcement, setup: &Setup) -> (Fit, Vec<String>) {
     let unknown = Descriptor::default();
     let server = announcement.compat.as_ref().unwrap_or(&unknown);
-    let findings = compare(&announcement.game, server, setup);
+    // The game is right already, because all others were left out.
+    let setup = Setup {
+        game: Some(announcement.game.clone()),
+        ..setup.clone()
+    };
+    let findings = compare(&announcement.game, server, &setup);
     let fit = match findings.verdict() {
         Verdict::Compatible => Fit::Yes,
         Verdict::Incompatible => Fit::No,
@@ -152,4 +214,56 @@ fn fit(announcement: &Announcement, setup: &Setup) -> (Fit, Vec<String>) {
     };
     let reasons = findings.incompatible.iter().map(|reason| clean(reason));
     (fit, reasons.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use crustline_client::catalog::ListedProject;
+    use crustline_core::announcement::About;
+    use crustline_core::project;
+
+    use super::*;
+
+    #[test]
+    fn a_project_is_shown_only_with_a_server() {
+        let listed = |id: u8, name: &str| ListedProject {
+            id: SubjectId([id; 32]),
+            project: project::Project {
+                name: name.into(),
+                game: "org.example.game".into(),
+                servers: Vec::new(),
+                about: About::default(),
+            },
+        };
+        let catalog = Catalog {
+            projects: vec![listed(1, "One\u{202e}"), listed(2, "Two")],
+            ..Catalog::default()
+        };
+        let server = Server {
+            id: "a".into(),
+            name: String::new(),
+            players: None,
+            max_players: None,
+            queue: None,
+            game: "org.example.game".into(),
+            project: Some("01".repeat(32)),
+            hubs: 0,
+            is_saved: false,
+            languages: Vec::new(),
+            mode: None,
+            summary: None,
+            picture: None,
+            is_favourite: false,
+            played: None,
+            ban: None,
+            fit: Fit::Unknown,
+            reasons: Vec::new(),
+        };
+        let mut history = History::default();
+        history.set_favourite(&"01".repeat(32), true);
+        let projects = projects(&catalog, &history, &[server]);
+        assert!(projects[0].is_favourite);
+        let names: Vec<_> = projects.iter().map(|project| &project.name).collect();
+        assert_eq!(names, ["One"]);
+    }
 }

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crustline_launcher_engine::brand::Look;
 use crustline_launcher_engine::{
-    Code, Engine, Installed, List, Player, Problem, Settings, ShownGame, Stage,
+    Code, Engine, Installed, List, Player, Problem, Series, Settings, ShownGame, Stage, Totals,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -94,9 +94,39 @@ async fn game_in(launcher: State<'_, Launcher>, directory: PathBuf) -> Result<Op
     Ok(launcher.engine()?.game_in(&directory))
 }
 
+/// The multiplayer module in a folder that the player has chosen, or below.
+#[tauri::command]
+async fn client_in(
+    launcher: State<'_, Launcher>,
+    name: String,
+    directory: PathBuf,
+) -> Result<Option<PathBuf>> {
+    Ok(launcher.engine()?.client_in(&name, &directory).await)
+}
+
 #[tauri::command]
 async fn servers(launcher: State<'_, Launcher>) -> Result<List> {
     launcher.engine()?.servers().await
+}
+
+/// A picture of the list as a `data:` address. The page itself loads nothing.
+#[tauri::command]
+async fn picture(launcher: State<'_, Launcher>, hash: String) -> Result<Option<String>> {
+    launcher.engine()?.picture(&hash).await
+}
+
+/// How many players there were.
+#[tauri::command]
+async fn history(launcher: State<'_, Launcher>) -> Result<Option<Totals>> {
+    Ok(launcher.engine()?.history().await)
+}
+
+#[tauri::command]
+async fn server_history(
+    launcher: State<'_, Launcher>,
+    servers: Vec<String>,
+) -> Result<Option<Series>> {
+    Ok(launcher.engine()?.server_history(&servers).await)
 }
 
 #[tauri::command]
@@ -118,6 +148,7 @@ async fn ping(launcher: State<'_, Launcher>, server: String) -> Result<Option<u6
 async fn play(
     launcher: State<'_, Launcher>,
     server: Option<String>,
+    client: Option<String>,
     accept_unknown: bool,
     on_stage: Channel<Stage>,
 ) -> Result<()> {
@@ -126,7 +157,8 @@ async fn play(
         let _ = on_stage.send(stage);
     };
     let engine = launcher.engine()?;
-    engine.play(server.as_deref(), accept_unknown, report).await
+    let (server, client) = (server.as_deref(), client.as_deref());
+    engine.play(server, client, accept_unknown, report).await
 }
 
 /// Lets the player choose the folder of the game. `None` if they changed their
@@ -189,7 +221,11 @@ fn main() {
             change_settings,
             installed,
             game_in,
+            client_in,
             servers,
+            picture,
+            history,
+            server_history,
             set_favourite,
             ping,
             play,

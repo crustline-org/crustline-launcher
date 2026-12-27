@@ -17,7 +17,7 @@ use crustline_net::outgoing::AddressRange;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use url::Url;
 
-use crate::game::Wanted;
+use crate::game::{Wanted, file_in, join};
 use crate::layers::{Environment, Preset};
 
 pub const FILE: &str = "brand.json";
@@ -57,6 +57,10 @@ pub struct Brand {
     #[serde(default, deserialize_with = "server_ids")]
     pub servers: Vec<SubjectId>,
     pub game: Game,
+    /// Where a collector publishes how many players there were, such as
+    /// `https://example.org/data`. Hubs keep no history.
+    #[serde(default)]
+    pub history: Option<Url>,
     /// Only for tests in a local network.
     #[serde(default, deserialize_with = "parsed")]
     pub allow_networks: Vec<AddressRange>,
@@ -142,18 +146,56 @@ pub struct Starter {
     /// In addition to those that it always gets.
     #[serde(default)]
     pub arguments: Vec<String>,
+    /// Without any, the game needs no module to reach a server.
     #[serde(default)]
-    pub client: Option<Client>,
+    pub clients: Vec<Client>,
 }
 
-/// The module that connects the game with a server.
+/// A module that connects the game with the servers of one multiplayer. The
+/// player brings it, and only one is in the game at a time.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Client {
-    /// Beside the launcher, or anywhere on the disks of the player.
+    /// As the player knows it. It is kept in the settings, so it must not
+    /// change after the first release.
+    pub name: String,
+    /// What its servers announce as their game.
+    pub game: String,
+    /// By which it is recognized: beside the launcher, or anywhere on the disks
+    /// of the player.
     pub file: PathBuf,
-    /// The argument of the starter before its path.
-    pub argument: String,
+    /// Files that must be in the same folder too.
+    #[serde(default)]
+    pub with: Vec<PathBuf>,
+    /// For the starter. `{file}` is the path of `file`, and `{folder}` its
+    /// folder.
+    pub arguments: Vec<String>,
+    /// The folder with the module, as seen from the one of `file`.
+    #[serde(default)]
+    pub modules: Option<PathBuf>,
+    /// The starter can load it into any layer. Otherwise the layer has to load
+    /// modules itself.
+    #[serde(default)]
+    pub is_loaded_by_starter: bool,
+}
+
+impl Client {
+    /// The module in this folder.
+    pub fn in_folder(&self, folder: &Path) -> Option<PathBuf> {
+        let file = file_in(folder, &self.file)?;
+        let home = file.parent()?;
+        let is_whole = self.with.iter().all(|other| file_in(home, other).is_some());
+        is_whole.then_some(file)
+    }
+
+    /// The folder that a layer has to load. `file` is where it was found.
+    pub fn modules_folder(&self, file: &Path) -> PathBuf {
+        let home = file.parent().unwrap_or(Path::new(""));
+        match &self.modules {
+            Some(folder) => join(home, folder),
+            None => home.into(),
+        }
+    }
 }
 
 impl Start {
@@ -162,6 +204,16 @@ impl Start {
             Self::Layer { starter, .. } => starter.as_ref(),
             _ => None,
         }
+    }
+
+    pub fn clients(&self) -> &[Client] {
+        self.starter().map_or(&[], |starter| &starter.clients)
+    }
+
+    /// Whether some module needs a layer that loads modules itself.
+    pub fn wants_modules(&self) -> bool {
+        let mut clients = self.clients().iter();
+        clients.any(|client| !client.is_loaded_by_starter)
     }
 
     pub fn setup(&self) -> Option<&Path> {
@@ -173,6 +225,15 @@ impl Start {
 }
 
 impl Game {
+    /// What the servers of this launcher announce.
+    pub fn ids(&self) -> Vec<&str> {
+        let clients = self.start.clients();
+        if clients.is_empty() {
+            return vec![&self.id];
+        }
+        clients.iter().map(|client| client.game.as_str()).collect()
+    }
+
     /// By what the game is recognized. `None` if the owner delivers it together
     /// with the launcher.
     pub fn wanted(&self) -> Option<Wanted> {
@@ -210,10 +271,19 @@ pub struct Look {
     /// The player has to say where the game is, or can do so.
     pub asks_for_game: bool,
     pub uses_layers: bool,
-    /// The name of the module that a starter needs, without its ending.
-    pub client: Option<String>,
+    /// The modules that connect the game with servers.
+    pub clients: Vec<ShownClient>,
+    /// There are charts of the players.
+    pub has_history: bool,
     /// The game shows the list itself and can start without a server.
     pub starts_alone: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ShownClient {
+    pub name: String,
+    /// What its servers announce.
+    pub game: String,
 }
 
 impl Brand {
@@ -256,6 +326,13 @@ impl Brand {
                 link.label
             );
         }
+        if let Some(history) = &self.history {
+            let is_local = matches!(history.host_str(), Some("127.0.0.1" | "localhost"));
+            ensure!(
+                history.scheme() == "https" || history.scheme() == "http" && is_local,
+                "\"history\" does not start with https://"
+            );
+        }
         ensure!(!self.game.id.is_empty(), "\"game\": \"id\" is empty");
         let mut files: Vec<_> = self.logo.iter().chain(&self.background).collect();
         match &self.game.start {
@@ -281,12 +358,21 @@ impl Brand {
                         module.is_none(),
                         "\"starter\" and \"module\" exclude each other"
                     );
-                    let client = starter.client.as_ref();
-                    files.extend(
-                        [&starter.program]
-                            .into_iter()
-                            .chain(client.map(|c| &c.file)),
-                    );
+                    files.push(&starter.program);
+                    for client in &starter.clients {
+                        files.extend([&client.file].into_iter().chain(&client.with));
+                        files.extend(&client.modules);
+                        let same = |other: &&Client| {
+                            other.name == client.name || other.game == client.game
+                        };
+                        ensure!(
+                            !client.name.is_empty()
+                                && !client.game.is_empty()
+                                && starter.clients.iter().filter(same).count() == 1,
+                            "the client {:?} needs a name and a game of its own",
+                            client.name
+                        );
+                    }
                 }
                 check_variables(environment.keys())?;
                 for layer in layers {
@@ -329,6 +415,11 @@ impl Brand {
             file.map(|file| data_address(&file)).transpose()
         };
         let starter = self.game.start.starter();
+        let clients = self.game.start.clients().iter();
+        let clients = clients.map(|client| ShownClient {
+            name: client.name.clone(),
+            game: client.game.clone(),
+        });
         Ok(Look {
             name: self.name.clone(),
             tagline: self.tagline.clone(),
@@ -341,10 +432,8 @@ impl Brand {
             has_own_servers: !self.servers.is_empty(),
             asks_for_game: self.game.wanted().is_some(),
             uses_layers: matches!(self.game.start, Start::Layer { .. }),
-            client: starter.and_then(|starter| {
-                let name = starter.client.as_ref()?.file.file_stem()?;
-                Some(name.to_string_lossy().into_owned())
-            }),
+            clients: clients.collect(),
+            has_history: self.history.is_some(),
             starts_alone: starter.is_some(),
         })
     }
@@ -445,7 +534,7 @@ mod tests {
     fn the_brand_of_this_repository_is_correct() {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../brand");
         let look = Brand::read(&directory).unwrap().look(&directory).unwrap();
-        assert!(look.logo.unwrap().starts_with("data:image/png;base64,"));
+        assert!(look.logo.unwrap().starts_with("data:image/svg+xml;base64,"));
     }
 
     #[test]
@@ -461,7 +550,15 @@ mod tests {
             })
         };
         assert!(read(|_| {}).is_ok());
-        let cases: [(Change, &str); 6] = [
+        let cases: [(Change, &str); 7] = [
+            (
+                |start| {
+                    let client = |name: &str| json!({ "name": name, "game": "org.example.game", "file": "a.dll", "arguments": [] });
+                    let clients = [client("One"), client("Two")];
+                    start["starter"] = json!({ "program": "start.exe", "clients": clients });
+                },
+                "a game of its own",
+            ),
             (
                 |start| start["starter"] = json!({ "program": "../start.exe" }),
                 "../start.exe",
@@ -502,7 +599,8 @@ mod tests {
     #[test]
     fn mistakes_are_named() {
         assert!(read(|_| {}).is_ok());
-        let cases: [(&str, Value, &str); 9] = [
+        let cases: [(&str, Value, &str); 10] = [
+            ("history", json!("http://example.org"), "https://"),
             ("id", json!("../other"), "\"id\" has"),
             ("network", json!("12"), "16 hexadecimal digits"),
             ("servers", json!(["12"]), "not a ServerID"),

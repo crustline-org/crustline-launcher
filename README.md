@@ -1,8 +1,8 @@
 <p>
-  <img src="docs/images/launcher.png" width="100%" alt="The launcher. A menu on the left, a list of eight example servers with flags, players and ping in the middle, and the selected server with a button to play on the right.">
+  <img src="docs/images/launcher.png" width="100%" alt="The launcher. The number of players with a chart of the last day, example projects and servers as tiles with pictures, flags and players, and the selected project with a button for a quick start at the bottom.">
 </p>
 
-# Crustline launcher
+# OpenTrack launcher
 
 **A launcher for game servers on [Crustline](https://github.com/crustline-org/crustline-core).** Players see your servers, sign in without a password and start the game with one click.
 
@@ -25,7 +25,7 @@ Download it from the [releases](https://github.com/crustline-org/crustline-launc
 
 | Game | Windows | Linux |
 |---|---|---|
-| A console game of yours in a compatibility layer, as set in this repository | Yes, with the [module for the list](docs/branding.md#a-starter), which is not in this repository | No |
+| A console game of yours in a compatibility layer, as set in this repository | Yes, with the [starter](docs/branding.md#a-starter) of OpenTrack, which is not in this repository, and a multiplayer module of yours | No |
 | San Andreas Multiplayer, [with one line in the brand](docs/branding.md#the-game) | Yes | With [Wine](https://www.winehq.org) |
 | A game with the Crustline library | Yes | Yes |
 
@@ -33,9 +33,10 @@ Download it from the [releases](https://github.com/crustline-org/crustline-launc
 
 - **No account.** A key on the computer takes its place. Every server recognizes the player by it, and no two servers see the same one.
 - **24 words instead of "forgot password".** They bring the player to another computer.
-- **The game is found by itself**, wherever it is on the computer, and so are the compatibility layer and the module that it needs.
+- **The game is found by itself**, wherever it is on the computer, and so are the compatibility layer and the multiplayer modules: Sawgrass, FasterMP, AmericasM and ReVIved-MP. The launcher starts the one that the chosen server needs.
+- **Projects and single servers in one list.** A project opens and shows its servers, and "Quick start" picks one with many players and free room.
 - **A list that nobody can switch off.** It comes from several independent Hubs. Servers that the player knows work even if all Hubs are gone.
-- **Favourites, recent servers and bans** at hand, and filters by language, mode and compatibility.
+- **Favourites, recent servers and bans** at hand, and filters by mode and module.
 - **Clear answers.** A ban shows its reason. A server that needs another version of the game says so before the start.
 - **The same list inside the game.** A game with the Crustline library can show these servers in the player's language and move to another one without a new start.
 
@@ -94,7 +95,7 @@ flowchart LR
 
 - **The engine does the work**, and the window only shows it. The rules of the network come from the same library as the terminal program, so there is only one place to check them.
 - **The key stays in the service** on Windows, and in the engine on Linux. The game gets a token or a proof for one server, never the key. Only on Linux, the window of the launcher sees the recovery phrase while it is shown.
-- **The window loads nothing from the internet.** It can call at most sixteen commands of the engine, and move and close itself. Pictures of servers are drawn from their ids.
+- **The window loads nothing from the internet.** It can only call the commands of the engine, and move and close itself. Pictures of servers come from the Hubs through the engine, which checks them.
 - **What servers say about themselves is text**, never HTML, and characters that could disturb the list are removed.
 
 ## What is missing
@@ -103,7 +104,7 @@ flowchart LR
 - **A start of the real San Andreas** through this launcher.
 - **The service on Linux.** There, only the permissions of the file protect the key, and servers that ask for a chip do not let players in.
 - **A try of the service on many real computers.** So far, automatic checks have used it.
-- **Pictures and descriptions of servers.** The network does not carry them yet.
+- **A try of FasterMP, AmericasM and ReVIved-MP with this launcher.** Automatic checks start an invented module in their way. They need a layer that loads modules, such as VODKA.
 
 ## License
 

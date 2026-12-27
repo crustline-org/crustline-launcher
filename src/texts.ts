@@ -25,3 +25,9 @@ export function describe(code: string): string {
   const key = `problem.${code}`;
   return key in current ? current[key as Key] : t("problem.other");
 }
+
+/** A number as people write it in the language of the interface. */
+export const number = (value: number) => value.toLocaleString(document.documentElement.lang);
+
+/** A day without the time. */
+export const date = (at: number) => new Date(at).toLocaleDateString(document.documentElement.lang);

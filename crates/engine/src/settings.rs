@@ -1,5 +1,6 @@
 //! What the player has chosen. Contains no secret.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,9 @@ pub struct Settings {
     pub layer: Option<PathBuf>,
     /// Programs of layers that the player has added.
     pub added_layers: Vec<PathBuf>,
+    /// Files of the multiplayer modules that the player has chosen, by the names
+    /// of the modules. Without a choice, the newest one is used.
+    pub clients: BTreeMap<String, PathBuf>,
     /// The player says that the recovery phrase is written down.
     pub phrase_saved: bool,
 }

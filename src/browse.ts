@@ -1,67 +1,133 @@
 // Which servers are shown, and in which order. No interface here, so that it
 // can be tested.
-import type { Server } from "./engine";
+import type { Project, Server } from "./engine";
 
 export type View = "servers" | "favourites" | "recent" | "bans";
-export type Order = "players" | "ping" | "name";
 
 export interface Wishes {
   view: View;
   search: string;
-  onlyFitting: boolean;
-  language: string;
   mode: string;
-  order: Order;
+  /** What the servers announce as their game, which stands for the module. */
+  game: string;
 }
 
-export const NO_WISHES: Wishes = {
-  view: "servers",
-  search: "",
-  onlyFitting: false,
-  language: "",
-  mode: "",
-  order: "players",
-};
+export const NO_WISHES: Wishes = { view: "servers", search: "", mode: "", game: "" };
 
-const BELONGS: Record<View, (server: Server) => boolean> = {
+/** One line of the list: a project with its servers, or a server on its own. */
+export interface Entry {
+  id: string;
+  isProject: boolean;
+  name: string;
+  summary: string | null;
+  mode: string | null;
+  languages: string[];
+  picture: string | null;
+  game: string;
+  /** Never empty. Those of a project begin with the fullest one. */
+  servers: Server[];
+  /** `null` if no Hub lists any of the servers. */
+  players: number | null;
+  places: number;
+  isFavourite: boolean;
+  /** When the player was there last. */
+  played: number | null;
+}
+
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+
+function entry(servers: Server[], project: Project | null): Entry {
+  const [first] = servers as [Server];
+  const { id, name, summary, mode, languages, picture, is_favourite } = project ?? first;
+  const listed = servers.filter(({ players }) => players !== null);
+  const visits = servers.flatMap(({ played }) => (played === null ? [] : [played]));
+  return {
+    id,
+    isProject: project !== null,
+    name,
+    summary,
+    mode,
+    languages,
+    picture,
+    game: first.game,
+    servers,
+    players: listed.length > 0 ? sum(listed.map((server) => server.players!)) : null,
+    places: sum(listed.map((server) => server.max_players ?? 0)),
+    isFavourite: is_favourite || servers.some((server) => server.is_favourite),
+    played: visits.length > 0 ? Math.max(...visits) : null,
+  };
+}
+
+/**
+ * Puts the servers of a project together. Entries with more players come first,
+ * unless `keepOrder` says that the owner of the launcher has chosen the order.
+ */
+export function group(servers: Server[], projects: Project[], keepOrder = false): Entry[] {
+  const known = new Map(projects.map((project) => [project.id, project]));
+  const members = new Map<string, Server[]>();
+  for (const server of servers) {
+    // An id of a project is never the one of a server.
+    const id = server.project !== null && known.has(server.project) ? server.project : server.id;
+    const others = members.get(id);
+    if (others) others.push(server);
+    else members.set(id, [server]);
+  }
+  const players = (server: { players: number | null }) => server.players ?? -1;
+  const entries = [...members].map(([id, servers]) => {
+    const project = known.get(id) ?? null;
+    if (project) servers.sort((a, b) => players(b) - players(a) || a.name.localeCompare(b.name));
+    return entry(servers, project);
+  });
+  return keepOrder ? entries : entries.sort((a, b) => players(b) - players(a));
+}
+
+const BELONGS: Record<View, (entry: Entry) => boolean> = {
   servers: () => true,
-  favourites: (server) => server.is_favourite,
-  recent: (server) => server.played !== null,
-  bans: (server) => server.ban !== null,
+  favourites: (entry) => entry.isFavourite,
+  recent: (entry) => entry.played !== null,
+  bans: (entry) => entry.servers.some((server) => server.ban !== null),
 };
 
-export const inView = (servers: Server[], view: View) => servers.filter(BELONGS[view]);
+export const inView = (entries: Entry[], view: View) => entries.filter(BELONGS[view]);
 
 /** Modes are written by people, so "Roleplay" and "roleplay " are one. */
 const plain = (text: string | null) => (text ?? "").trim().toLocaleLowerCase();
 
-export function browse(servers: Server[], wishes: Wishes, pings: ReadonlyMap<string, number | null>): Server[] {
+export function browse(entries: Entry[], wishes: Wishes): Entry[] {
   const words = plain(wishes.search);
-  const found = inView(servers, wishes.view).filter(
-    (server) =>
-      plain(server.name).includes(words) &&
-      (!wishes.onlyFitting || server.fit === "yes") &&
-      (!wishes.language || server.languages.includes(wishes.language)) &&
-      (!wishes.mode || plain(server.mode) === plain(wishes.mode)),
+  const found = inView(entries, wishes.view).filter(
+    (entry) =>
+      [entry, ...entry.servers].some(({ name }) => plain(name).includes(words)) &&
+      (!wishes.mode || plain(entry.mode) === plain(wishes.mode)) &&
+      (!wishes.game || entry.game === wishes.game),
   );
-  if (wishes.view === "recent") return found.sort((a, b) => b.played! - a.played!);
-  // The engine has sorted by players, or as the owner wants it.
-  if (wishes.order === "name") return found.sort((a, b) => a.name.localeCompare(b.name));
-  if (wishes.order === "ping") {
-    const ping = (server: Server) => pings.get(server.id) ?? Number.MAX_SAFE_INTEGER;
-    return found.sort((a, b) => ping(a) - ping(b));
-  }
-  return found;
+  return wishes.view === "recent" ? found.sort((a, b) => b.played! - a.played!) : found;
 }
 
-/** What the filters offer. The spelling that comes first stands for the others. */
-export function choices(servers: Server[]): { languages: string[]; modes: string[] } {
-  const modes = new Map<string, string>();
-  for (const { mode } of servers) {
-    if (mode !== null && plain(mode) !== "" && !modes.has(plain(mode))) modes.set(plain(mode), mode);
+/** The modes that most entries have. The spelling that comes first stands for the others. */
+export function modes(entries: Entry[], most: number): string[] {
+  const found = new Map<string, { mode: string; count: number }>();
+  for (const { mode } of entries) {
+    const key = plain(mode);
+    if (mode === null || key === "") continue;
+    const known = found.get(key);
+    if (known) known.count += 1;
+    else found.set(key, { mode, count: 1 });
   }
-  return {
-    languages: [...new Set(servers.flatMap((server) => server.languages))].sort(),
-    modes: [...modes.values()].sort((a, b) => a.localeCompare(b)),
-  };
+  const sorted = [...found.values()].sort((a, b) => b.count - a.count);
+  return sorted.slice(0, most).map(({ mode }) => mode);
+}
+
+/** Whether a new player gets in at once. A server without numbers does not say. */
+export function room(server: Server): "free" | "full" | "unknown" {
+  if (server.players === null || !server.max_players) return "unknown";
+  return (server.queue ?? 0) > 0 || server.players >= server.max_players ? "full" : "free";
+}
+
+/** Where a player of the project should go: among many people, but not into a queue. */
+export function best(entry: Entry): Server {
+  const isOpen = (server: Server) => server.ban === null && server.fit !== "no";
+  const { servers } = entry;
+  const free = servers.find((server) => isOpen(server) && room(server) === "free");
+  return free ?? servers.find(isOpen) ?? servers[0]!;
 }

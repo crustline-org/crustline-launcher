@@ -25,8 +25,11 @@ pub struct History {
     pub games: Vec<PathBuf>,
     /// Programs of layers that were found outside the usual folders.
     pub layers: Vec<PathBuf>,
-    /// The module that a starter needs.
-    pub client: Option<PathBuf>,
+    /// Files of the multiplayer modules that were found, by the names of the
+    /// modules, the newest first.
+    pub clients: BTreeMap<String, Vec<PathBuf>>,
+    /// When the disks were looked through last.
+    pub searched: u64,
 }
 
 /// The last answer of a server to a banned player. Only the next visit shows

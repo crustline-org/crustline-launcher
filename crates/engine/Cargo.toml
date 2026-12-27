@@ -19,6 +19,7 @@ crustline-client.workspace = true
 crustline-core.workspace = true
 crustline-net.workspace = true
 hex = "0.4.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["gzip", "http2", "rustls"] }
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

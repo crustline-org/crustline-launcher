@@ -13,6 +13,8 @@ use crate::text::clean;
 /// `Games/title/drive_c/Program Files/Publisher/Title`.
 const DEPTH: usize = 7;
 const PATIENCE: Duration = Duration::from_secs(20);
+/// For one folder, while the player waits.
+const SHORT_PATIENCE: Duration = Duration::from_secs(5);
 /// Folders of systems and tools, which are large and contain no games.
 const SKIPPED: [&str; 8] = [
     "windows",
@@ -133,12 +135,14 @@ pub struct Found {
 
 /// Looks for all games and for all copies of these files at once, because each
 /// look at the disks takes long.
-pub fn search(wanted: Option<&Wanted>, files: &[&Path]) -> Found {
+/// Looks in the folders `near` first, also in those that are skipped otherwise.
+pub fn search(wanted: Option<&Wanted>, files: &[&Path], near: Vec<PathBuf>) -> Found {
     let mut found = Found::default();
     let mut all: Vec<_> = wanted.iter().map(|wanted| wanted.file()).collect();
     let of_game = all.first().copied();
     all.extend(files);
-    look_around(roots(), &all, PATIENCE, |folder, file| {
+    let roots = near.into_iter().chain(roots()).collect();
+    look_around(roots, &all, PATIENCE, |folder, file| {
         if of_game == Some(file) {
             let game = wanted.and_then(|wanted| wanted.game_in(folder));
             found.games.extend(game.map(|game| game.directory));
@@ -146,6 +150,23 @@ pub fn search(wanted: Option<&Wanted>, files: &[&Path]) -> Found {
             found.files.extend(file_in(folder, file));
         }
         ControlFlow::Continue(())
+    });
+    found
+}
+
+/// The first copy of a file in a folder that the player has chosen, or below.
+pub fn find_below<T>(
+    folder: &Path,
+    file: &Path,
+    mut take: impl FnMut(&Path) -> Option<T>,
+) -> Option<T> {
+    let mut found = None;
+    look_around(vec![folder.into()], &[file], SHORT_PATIENCE, |folder, _| {
+        found = take(folder);
+        match found {
+            Some(_) => ControlFlow::Break(()),
+            None => ControlFlow::Continue(()),
+        }
     });
     found
 }
@@ -200,7 +221,7 @@ fn look_around(
     }
 }
 
-fn variable(name: &str) -> Option<PathBuf> {
+pub fn variable(name: &str) -> Option<PathBuf> {
     let value = std::env::var_os(name).filter(|value| !value.is_empty());
     value.map(PathBuf::from)
 }

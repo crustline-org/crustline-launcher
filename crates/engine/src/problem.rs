@@ -48,8 +48,12 @@ pub enum Code {
     GameFailed,
     /// No compatibility layer is installed, or the chosen one is gone.
     LayerMissing,
+    /// The layer cannot load the module of this server.
+    LayerUnfit,
     /// A part of the launcher that goes into the game is not there.
     ModuleMissing,
+    /// The multiplayer module of this server is not on the computer.
+    ClientMissing,
     /// Another game is being started or is running.
     Busy,
     Other,

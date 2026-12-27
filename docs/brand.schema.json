@@ -99,14 +99,22 @@
                   "properties": {
                     "program": { "type": "string", "description": "Beside the launcher." },
                     "arguments": { "type": "array", "items": { "type": "string" }, "description": "In addition to those that it always gets." },
-                    "client": {
-                      "type": "object",
-                      "description": "The module that connects the game with a server.",
-                      "required": ["file", "argument"],
-                      "additionalProperties": false,
-                      "properties": {
-                        "file": { "type": "string", "description": "Beside the launcher, or anywhere on the disks of the player." },
-                        "argument": { "type": "string", "description": "Argument of the starter before the path of this file." }
+                    "clients": {
+                      "type": "array",
+                      "description": "The modules that connect the game with servers. The player brings them, and one is in the game at a time.",
+                      "items": {
+                        "type": "object",
+                        "required": ["name", "game", "file", "arguments"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": { "type": "string", "description": "As players know it. It must not change after the first release." },
+                          "game": { "type": "string", "description": "What its servers announce as their game." },
+                          "file": { "type": "string", "description": "Beside the launcher, or anywhere on the disks of the player." },
+                          "with": { "type": "array", "items": { "type": "string" }, "description": "Files that must be in the same folder too." },
+                          "arguments": { "type": "array", "items": { "type": "string" }, "description": "For the starter. {file} is the path of the file, and {folder} its folder." },
+                          "modules": { "type": "string", "description": "The folder with the module, as seen from the one of the file. Without it, the same folder." },
+                          "is_loaded_by_starter": { "type": "boolean", "description": "The starter can load it into any layer. Otherwise it needs a layer with a modules_variable." }
+                        }
                       }
                     }
                   }
@@ -168,6 +176,7 @@
         }
       }
     },
+    "history": { "type": "string", "description": "Where a collector publishes how many players there were, for the charts. https://" },
     "allow_networks": {
       "type": "array",
       "items": { "type": "string" },

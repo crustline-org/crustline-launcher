@@ -7,57 +7,114 @@
 //   ?nochip        the computer has no TPM 2.0 chip
 //   ?theme=blue    another theme, or light
 //   ?nogame        no game is installed
-//   ?layers        the game needs a compatibility layer, or `none` is found
-//   ?nomodule      the module for the servers is missing
+//   ?plain         the game needs no compatibility layer and no module
+//   ?layers=none   no compatibility layer is found
+//   ?nomodule      no multiplayer module is found
+//   ?search        the first start, when the disks are looked through
+//   ?wrongfolder   the module is not in the folder that the player chooses
 //   ?state=empty   no server is online
 //   ?state=offline no Hub answers
 //   ?play=CODE     starting a game fails with this problem
-import type { Engine, Installed, Look, Player, Problem, Server, ServerList } from "./engine";
+import brand from "../brand/brand.json";
+import { art } from "./art";
+import type { Engine, Installed, Look, Player, Problem, Project, Series, Server, ServerList } from "./engine";
 
 const PHRASE = Array.from({ length: 24 }, (_, index) => `example${index + 1}`).join(" ");
 const DELAY = 350;
 
-function server(index: number, name: string, players: number | null, rest: Partial<Server> = {}): Server {
-  return {
-    id: `${index.toString(16).padStart(4, "0")}${(index * 7919).toString(16).padStart(4, "0")}`.padEnd(64, "0"),
-    name,
-    players,
-    max_players: players === null ? null : 300,
-    hubs: players === null ? 0 : 3,
-    is_saved: false,
-    languages: ["en"],
-    mode: null,
-    is_favourite: false,
-    played: null,
-    ban: null,
-    fit: "unknown",
-    reasons: [],
-    ...rest,
-  };
+const DAY = 86_400_000;
+const NOW = Date.now();
+const id = (index: number, end: string) =>
+  `${index.toString(16).padStart(4, "0")}${(index * 7919).toString(16).padStart(4, "0")}`.padEnd(64, end);
+
+/** A project, or a server on its own if it has one place for each of its players. */
+interface Invented {
+  name: string;
+  summary: string;
+  mode: string;
+  /** Number of the module in the brand. */
+  client: number;
+  players: number;
+  places: number;
+  servers: number;
+  languages: string[];
+  hasPicture?: boolean;
+  rest?: Partial<Server>;
 }
 
-const DAY = 86_400_000;
-const SERVERS = [
-  server(7, "Pinewood Roleplay", 212, { mode: "Roleplay", is_saved: true, fit: "yes", is_favourite: true, played: Date.now() - DAY }),
-  server(8, "Harbor City Freeroam", 187, { mode: "Freeroam", fit: "yes", hubs: 2 }),
-  server(13, "Northgate Drift", 164, { mode: "Racing", languages: ["de", "en"], fit: "yes" }),
-  server(9, "Redrock Survival", 130, {
+const INVENTED: Invented[] = [
+  { name: "Pinewood Roleplay", summary: "Jobs, families and a town that never sleeps", mode: "Roleplay", client: 0, players: 13_824, places: 24_000, servers: 24, languages: ["en", "de"], rest: { played: NOW - DAY } },
+  { name: "Побережье", summary: "Жизнь у моря: работа, банды, свой бизнес", mode: "Roleplay", client: 1, players: 7832, places: 14_000, servers: 14, languages: ["ru", "uk"] },
+  { name: "Northgate Drift", summary: "Drift tracks through the neon city", mode: "Racing", client: 2, players: 6185, places: 12_000, servers: 12, languages: ["en"] },
+  { name: "Hafenstadt", summary: "Hafenstadt mit Polizei, Zoll und Schmugglern", mode: "Roleplay", client: 0, players: 5325, places: 8000, servers: 8, languages: ["de"] },
+  { name: "Nocne Miasto", summary: "Miasto po zmroku, gangi i policja", mode: "Roleplay", client: 3, players: 3658, places: 7000, servers: 7, languages: ["pl", "en"] },
+  { name: "Swamp Runners", summary: "Airboats, mud and night races", mode: "Racing", client: 0, players: 2300, places: 3000, servers: 1, languages: ["en"] },
+  { name: "Costa Clara", summary: "Playa, familias y negocios", mode: "Roleplay", client: 2, players: 2232, places: 4000, servers: 4, languages: ["es", "en"] },
+  { name: "Тихий берег", summary: "Спокойная игра без банд", mode: "Roleplay", client: 0, players: 2061, places: 3000, servers: 6, languages: ["ru", "uk"], hasPicture: false, rest: { is_favourite: true } },
+  { name: "Redrock Survival", summary: "Little water, many wolves", mode: "Survival", client: 1, players: 1970, places: 4000, servers: 8, languages: ["en"] },
+  { name: "Sahil", summary: "Sahilde yeni bir hayat", mode: "Roleplay", client: 1, players: 1551, places: 2700, servers: 9, languages: ["tr"] },
+  { name: "Azur Riviera", summary: "La côte, ses villas et ses affaires", mode: "Roleplay", client: 3, players: 1155, places: 2500, servers: 5, languages: ["fr"] },
+  { name: "Harbor City Freeroam", summary: "Open islands, boats and no rules", mode: "Freeroam", client: 2, players: 1000, places: 1000, servers: 1, languages: ["en", "es"], rest: { queue: 34 } },
+  { name: "Harbor Heist", summary: "Four players, one vault", mode: "Heists", client: 1, players: 500, places: 500, servers: 1, languages: ["en"] },
+  {
+    name: "Mokřady",
+    summary: "Bažiny, lov a málo zásob",
     mode: "Survival",
-    is_saved: true,
-    fit: "yes",
-    played: Date.now() - 9 * DAY,
-    ban: { text: "you are banned from this server for another 19 days: Speed hack", at: Date.now() - 2 * DAY },
-  }),
-  server(10, "Violet Bay Stunts", 88, {
-    mode: "Stunts",
-    languages: ["pl"],
-    fit: "no",
-    reasons: ['the server speaks "example" 3 to 4, not "example" 2'],
-  }),
-  server(11, "Greenfield Life", 61, { mode: "Roleplay", languages: ["es"], fit: "yes" }),
-  server(12, "Sunset Deathmatch", 42, { mode: "Deathmatch", languages: ["ru"] }),
-  server(14, "Quiet Valley", null, { is_saved: true, mode: "Roleplay", languages: ["fr"], played: Date.now() - 30 * DAY }),
+    client: 0,
+    players: 285,
+    places: 300,
+    servers: 1,
+    languages: ["cs"],
+    rest: { ban: { text: "you are banned from this server for another 19 days: Speed hack", at: NOW - 2 * DAY } },
+  },
+  { name: "Violet Bay Stunts", summary: "", mode: "Stunts", client: 0, players: 88, places: 300, servers: 1, languages: ["pt"], rest: { fit: "no", reasons: ['the server speaks "example" 3 to 4, not "example" 2'] } },
 ];
+
+const GAMES = brand.game.start.starter.clients;
+const PROJECTS: Project[] = [];
+const SERVERS: Server[] = INVENTED.flatMap((invented, index) => {
+  const { name, summary, mode, languages, client, rest = {} } = invented;
+  const about = { summary: summary || null, mode, languages, picture: invented.hasPicture === false ? null : id(index, "f"), is_favourite: false };
+  const project = invented.servers > 1 ? id(index, "a") : null;
+  if (project) PROJECTS.push({ id: project, name, ...about });
+  const places = invented.places / invented.servers;
+  let left = invented.players;
+  return Array.from({ length: invented.servers }, (_, place) => {
+    const isLast = place === invented.servers - 1;
+    // The first ones are full, and the others have fewer and fewer players.
+    const players = isLast ? Math.min(left, places) : Math.min(places, Math.round((left / (invented.servers - place)) * 1.7));
+    left -= players;
+    return {
+      id: id(index * 100 + place, "0"),
+      name: project ? `${name} ${place + 1}` : name,
+      players,
+      max_players: places,
+      queue: project && players === places ? 34 - place : 0,
+      game: GAMES[client]!.game,
+      project,
+      hubs: 3,
+      is_saved: index % 3 === 0 && place === 0,
+      played: null,
+      ban: null,
+      fit: "unknown" as const,
+      reasons: [],
+      ...about,
+      languages: project ? [languages[place % languages.length]!] : languages,
+      ...(place === 0 ? rest : {}),
+    };
+  });
+});
+
+/** More people in the evening than in the morning, with a gap where nothing was measured. */
+function series(players: number, points: number, step: number): Series {
+  const from = NOW - points * step;
+  const count = (_: unknown, index: number) => {
+    const hour = new Date(from + index * step).getHours();
+    const wave = 0.62 + 0.38 * Math.cos(((hour - 21) / 12) * Math.PI);
+    return index > points * 0.3 && index < points * 0.32 ? null : Math.round(players * wave * (1 + 0.02 * Math.sin(index * 1.7)));
+  };
+  return { from, step, players: Array.from({ length: points }, count) };
+}
 
 export function demo(options: URLSearchParams): Engine {
   const state = options.get("state");
@@ -71,19 +128,18 @@ export function demo(options: URLSearchParams): Engine {
       game_directory: null,
       layer: null,
       added_layers: [],
+      clients: {},
       phrase_saved: options.has("player"),
     },
   };
+  let wasSearched = !options.has("search");
   const after = async <T>(value: T, delay = DELAY): Promise<T> => {
     await new Promise((resolve) => setTimeout(resolve, delay));
     return structuredClone(value);
   };
   return {
     look: async () => {
-      const [{ default: brand }, { default: logo }] = await Promise.all([
-        import("../brand/brand.json"),
-        import("../brand/logo.png"),
-      ]);
+      const { default: logo } = await import("../brand/logo.svg");
       return {
         name: brand.name,
         tagline: brand.tagline,
@@ -95,9 +151,10 @@ export function demo(options: URLSearchParams): Engine {
         is_configured: state !== "unconfigured",
         has_own_servers: false,
         asks_for_game: true,
-        uses_layers: options.has("layers"),
-        client: options.has("layers") ? "example_client" : null,
-        starts_alone: options.has("layers"),
+        uses_layers: !options.has("plain"),
+        clients: options.has("plain") ? [] : GAMES.map(({ name, game }) => ({ name, game })),
+        has_history: !options.has("plain"),
+        starts_alone: !options.has("plain"),
       };
     },
     player: () => after(player, 0),
@@ -121,29 +178,46 @@ export function demo(options: URLSearchParams): Engine {
       player.settings = structuredClone(settings);
     },
     servers: () => {
-      const list: ServerList = { servers: SERVERS, asked: 3, problem: null };
-      if (state === "empty") list.servers = [];
+      const list: ServerList = { servers: SERVERS, projects: PROJECTS, asked: 3, problem: null };
+      if (state === "empty") [list.servers, list.projects] = [[], []];
       if (state === "offline") {
         list.servers = SERVERS.filter((server) => server.is_saved).map((server) => ({
           ...server,
           players: null,
           max_players: null,
+          queue: null,
+          project: null,
           hubs: 0,
         }));
+        list.projects = [];
         list.asked = 0;
         list.problem = { code: "no_hub", detail: "no Hub is known or answers" };
       }
       return after(list);
     },
     setFavourite: async (id, isFavourite) => {
-      const server = SERVERS.find((server) => server.id === id);
-      if (server) server.is_favourite = isFavourite;
+      const found = [...PROJECTS, ...SERVERS].find((one) => one.id === id);
+      if (found) found.is_favourite = isFavourite;
     },
+    picture: async (hash) => {
+      const drawn = art(hash, 320, 120);
+      drawn.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      return after(`data:image/svg+xml,${encodeURIComponent(drawn.outerHTML)}`);
+    },
+    history: () => {
+      if (state === "offline") return after(null);
+      return after({ day: series(47_000, 144, 600_000), week: series(47_000, 168, 3_600_000) });
+    },
+    serverHistory: (ids) => {
+      const players = SERVERS.filter(({ id }) => ids.includes(id)).reduce((sum, server) => sum + (server.players ?? 0), 0);
+      return after(series(players, 144, 600_000));
+    },
+    clientIn: async (name, directory) => (options.has("wrongfolder") ? null : `${directory}\\${name}\\module.dll`),
     ping: async (id) => {
       const place = SERVERS.findIndex((server) => server.id === id);
-      return after(SERVERS[place]?.players === null ? null : 38 + ((place * 17) % 60), 80 * place);
+      return after(SERVERS[place]?.players === null ? null : 38 + ((place * 17) % 60), 300);
     },
-    play: async (_, acceptUnknown, onStage) => {
+    play: async (_, __, acceptUnknown, onStage) => {
       onStage("signing_in");
       await after(null, 900);
       const code = options.get("play");
@@ -156,13 +230,13 @@ export function demo(options: URLSearchParams): Engine {
       await after(null, 2000);
     },
     installed: async (search) => {
+      wasSearched ||= search;
       const games = [
         { directory: "D:\\Game", name: "Example Game" },
         { directory: "E:\\Backup\\Game", name: "Example Game" },
       ];
       const folder = player.settings.game_directory;
       if (folder && !games.some(({ directory }) => directory === folder)) games.push({ directory: folder, name: "" });
-      const hasClient = options.has("layers") && !options.has("nomodule");
       const found = [
         { program: "C:\\Programs\\Example\\example.exe", name: "Example Layer", note: "NVIDIA", is_ready: true },
         { program: "D:\\Other-1.2\\other.exe", name: "Other Layer", note: "", is_ready: true },
@@ -175,14 +249,22 @@ export function demo(options: URLSearchParams): Engine {
       }));
       const layers = options.get("layers") === "none" ? added : [...found, ...added];
       const chosen = player.settings.layer ?? layers[0]?.program;
+      const chosenFile = (name: string) => player.settings.clients[name] ?? null;
+      const files = (name: string, index: number) => {
+        const isThere = !options.has("nomodule") && index < 3 && wasSearched;
+        const found = isThere ? [`D:\\Games\\${name}\\module.dll`] : [];
+        if (index === 0 && isThere) found.push("C:\\Users\\Alex\\Downloads\\Sawgrass\\module.dll");
+        const file = chosenFile(name);
+        return file === null ? found : [file, ...found.filter((other) => other !== file)];
+      };
       const hasGame = !options.has("nogame");
       const installed: Installed = {
         games: hasGame ? games.map((game, index) => ({ ...game, is_chosen: folder ? game.directory === folder : index === 0 })) : [],
-        layers: options.has("layers") ? layers.map((layer) => ({ ...layer, is_chosen: layer.program === chosen })) : [],
-        client: hasClient ? "D:\\Example\\example_client.dll" : null,
-        is_complete: hasGame && (!options.has("layers") || (hasClient && layers.length > 0)),
+        layers: !options.has("plain") ? layers.map((layer) => ({ ...layer, is_chosen: layer.program === chosen })) : [],
+        clients: options.has("plain") ? [] : GAMES.map(({ name }, index) => ({ name, files: files(name, index) })),
+        is_complete: wasSearched,
       };
-      return after(installed, search ? 1200 : DELAY);
+      return after(installed, search ? 3000 : DELAY);
     },
     gameIn: async (directory) => ({ directory, name: "", is_chosen: true }),
     chooseProgram: async () => "D:\\Tools\\mine.exe",

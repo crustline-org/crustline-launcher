@@ -13,10 +13,10 @@ publish = false
 # The player's side of Crustline. All of them have to name the same revision.
 # The installer for Windows contains the service from it too.
 [workspace.dependencies]
-crustline-chip = { git = "https://github.com/crustline-org/crustline-core", rev = "f51036c5d079eb7e331b04be968a44d42388e7bf" }
-crustline-client = { git = "https://github.com/crustline-org/crustline-core", rev = "f51036c5d079eb7e331b04be968a44d42388e7bf" }
-crustline-core = { git = "https://github.com/crustline-org/crustline-core", rev = "f51036c5d079eb7e331b04be968a44d42388e7bf" }
-crustline-net = { git = "https://github.com/crustline-org/crustline-core", rev = "f51036c5d079eb7e331b04be968a44d42388e7bf" }
+crustline-chip = { git = "https://github.com/crustline-org/crustline-core", rev = "68e17fc54ac0c572743eb08dd5105fd316c2d9ab" }
+crustline-client = { git = "https://github.com/crustline-org/crustline-core", rev = "68e17fc54ac0c572743eb08dd5105fd316c2d9ab" }
+crustline-core = { git = "https://github.com/crustline-org/crustline-core", rev = "68e17fc54ac0c572743eb08dd5105fd316c2d9ab" }
+crustline-net = { git = "https://github.com/crustline-org/crustline-core", rev = "68e17fc54ac0c572743eb08dd5105fd316c2d9ab" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

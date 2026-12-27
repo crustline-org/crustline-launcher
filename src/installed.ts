@@ -1,0 +1,69 @@
+// What was found on this computer. Several pages show it, and one search finds
+// everything.
+import type { Engine, Installed, Look } from "./engine";
+
+const NOTHING: Installed = { games: [], layers: [], clients: [], is_complete: false };
+
+export class Installation {
+  found = NOTHING;
+  isSearching = true;
+  /** Called after every change. */
+  onChange = () => {};
+
+  constructor(
+    private readonly engine: Engine,
+    private readonly look: Look,
+  ) {}
+
+  /** Shows what is known, and looks through the disks only if something is missing. */
+  async start() {
+    await this.read(false);
+    if (!this.found.is_complete) await this.search();
+  }
+
+  /** Looks through the disks. */
+  async search() {
+    this.isSearching = true;
+    this.onChange();
+    await this.read(true);
+  }
+
+  /** After the settings have changed. */
+  async reload() {
+    await this.read(false);
+  }
+
+  private async read(search: boolean) {
+    const isFirst = this.found === NOTHING;
+    this.found = await this.engine.installed(search).catch(() => this.found);
+    if (search || (isFirst && this.found.is_complete)) this.isSearching = false;
+    this.onChange();
+  }
+
+  /** The module for servers of this game, if they need one. */
+  clientFor(game: string): { name: string; file: string | null } | null {
+    const client = this.look.clients.find((client) => client.game === game);
+    return client ? { name: client.name, file: this.files(client.name)[0] ?? null } : null;
+  }
+
+  /** The name of the module that is needed for this game and not there. */
+  missing(game: string): string | null {
+    const client = this.clientFor(game);
+    return client && client.file === null && !this.isSearching ? client.name : null;
+  }
+
+  files(name: string): string[] {
+    return this.found.clients.find((client) => client.name === name)?.files ?? [];
+  }
+
+  get game() {
+    return this.found.games.find(({ is_chosen }) => is_chosen) ?? null;
+  }
+
+  get layer() {
+    return this.found.layers.find(({ is_chosen, is_ready }) => is_chosen && is_ready) ?? null;
+  }
+}
+
+/** Folder of a file, on Windows and elsewhere. */
+export const folder = (file: string) => file.replace(/[\\/][^\\/]*$/, "");

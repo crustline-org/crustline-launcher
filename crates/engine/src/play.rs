@@ -42,8 +42,6 @@ pub struct Places<'a> {
     /// The folder that was found or chosen.
     pub game: Option<&'a Path>,
     pub layer: Option<&'a Path>,
-    /// The module that a starter needs.
-    pub client: Option<PathBuf>,
     /// Programs of layers outside the usual folders.
     pub added_layers: &'a [PathBuf],
 }
@@ -59,7 +57,6 @@ impl<'a> Places<'a> {
             program,
             game,
             layer: settings.layer.as_deref(),
-            client: None,
             added_layers: layers,
         }
     }
@@ -155,7 +152,9 @@ pub fn prepare(brand: &Brand, places: &Places<'_>, wish: &Wish<'_>) -> Result<Re
             ..
         } => {
             let layers = layers::list(presets, &places.layers(), places.added_layers);
-            let layer = layers::chosen(&layers, places.layer).ok_or(Code::LayerMissing)?;
+            let with_modules = brand.game.start.wants_modules();
+            let layer = layers::chosen(&layers, places.layer, with_modules);
+            let layer = layer.ok_or(Code::LayerMissing)?;
             if !layers::is_program(&layer.program) {
                 return Err(Problem::new(Code::LayerMissing, layer.program.display()));
             }

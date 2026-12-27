@@ -62,7 +62,7 @@ impl Computer {
             true => self.reopen(),
             false => self.engine().await,
         };
-        let played = engine.play(server, false, on_stage).await;
+        let played = engine.play(server, None, false, on_stage).await;
         (stages.into_inner(), played)
     }
 
@@ -84,7 +84,10 @@ fn brand() -> Value {
             "kind": "layer",
             "starter": {
                 "program": "starter/start.sh", "arguments": ["--extra", "1"],
-                "client": { "file": "client/client.dll", "argument": "--client" },
+                "clients": [{
+                    "name": "One", "game": "org.example.one", "file": "client/client.dll",
+                    "arguments": ["--client", "{file}"], "is_loaded_by_starter": true,
+                }],
             },
             "layers": [{
                 "name": "Layer", "program": "layer/layer.sh", "unpacked": true,
@@ -109,9 +112,9 @@ async fn the_starter_gets_what_was_found() {
     let title = computer.path("game/title.exe");
     #[rustfmt::skip]
     let expected = [
-        "--network", "0011223344556677", "--game", "org.example.game", "--title", &title,
-        "--nickname", "Alex_Rivers", "--client", &computer.path("client/client.dll"),
-        "--mods-variable", "LAYER_MODULES", "--join", SERVER, "--extra", "1", "--report", "--",
+        "--network", "0011223344556677", "--game", "org.example.one", "--title", &title,
+        "--nickname", "Alex_Rivers", "--join", SERVER,
+        "--client", &computer.path("client/client.dll"), "--mods-variable", "LAYER_MODULES", "--extra", "1", "--report", "--",
         &computer.path("layer-1/layer.sh"), "run", &title, &computer.path("layer-1"),
     ];
     assert_eq!(seen.lines().collect::<Vec<_>>(), expected);
@@ -153,5 +156,67 @@ async fn problems_of_the_starter_are_told_apart() {
 
     fs::remove_file(computer.path("client/client.dll")).unwrap();
     let (_, played) = computer.play(None, "").await;
-    assert_eq!(played.unwrap_err().code, Code::ModuleMissing);
+    assert_eq!(played.unwrap_err().code, Code::ClientMissing);
+}
+
+#[tokio::test]
+async fn each_module_goes_into_the_game_in_its_own_way() {
+    let computer = Computer::new();
+    let mut brand = brand();
+    let start = &mut brand["game"]["start"];
+    start["starter"]["clients"] = json!([
+        {
+            "name": "One", "game": "org.example.one", "file": "client/client.dll",
+            "arguments": ["--client", "{file}"], "is_loaded_by_starter": true,
+        },
+        {
+            "name": "Two", "game": "org.example.two", "file": "two.exe", "with": ["two.dat"],
+            "arguments": ["--two", "{folder}"], "modules": "mods",
+        },
+    ]);
+    computer.write("brand/brand.json", &brand.to_string());
+    let engine = computer.engine().await;
+    let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" \"$LAYER_MODULES\" > \"$0.seen\"; echo running";
+    computer.write("starter/start.sh", script);
+    let play =
+        async |engine: &Engine, name: &str| engine.play(None, Some(name), false, |_| {}).await;
+
+    // The file alone is not enough.
+    computer.write("disk/Two 1.0/two.exe", "");
+    let disk = computer.0.path().join("disk");
+    assert_eq!(engine.client_in("Two", &disk).await, None);
+    assert_eq!(
+        play(&engine, "Two").await.unwrap_err().code,
+        Code::ClientMissing
+    );
+    computer.write("disk/Two 1.0/two.dat", "");
+    let file = engine.client_in("Two", &disk).await.unwrap();
+    assert_eq!(file, disk.join("Two 1.0/two.exe"));
+    let mut settings = engine.player().await.unwrap().settings;
+    settings.clients.insert("Two".into(), file.clone());
+    engine.change_settings(&settings).await.unwrap();
+    let installed = engine.installed(false).await.unwrap();
+    assert_eq!(installed.clients[1].files, [file]);
+    play(&engine, "Two").await.unwrap();
+    let seen = fs::read_to_string(computer.path("starter/start.sh.seen")).unwrap();
+    let folder = computer.path("disk/Two 1.0");
+    assert!(seen.contains("--game\norg.example.two\n"));
+    assert!(seen.contains(&format!("--two\n{folder}\n--extra")));
+    assert!(!seen.contains("--mods-variable") && !seen.contains("--client"));
+    assert!(seen.ends_with(&format!("{folder}/mods\n")));
+
+    // Nobody knows which module a server needs that is not in the list.
+    let unknown = engine.play(Some(SERVER), None, false, |_| {}).await;
+    assert_eq!(unknown.unwrap_err().code, Code::Unreachable);
+
+    // A layer that loads no modules can take only the first one.
+    let layer = &mut brand["game"]["start"]["layers"][0];
+    layer.as_object_mut().unwrap().remove("modules_variable");
+    computer.write("brand/brand.json", &brand.to_string());
+    let engine = computer.reopen();
+    play(&engine, "One").await.unwrap();
+    assert_eq!(
+        play(&engine, "Two").await.unwrap_err().code,
+        Code::LayerUnfit
+    );
 }

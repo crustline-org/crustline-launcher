@@ -7,7 +7,7 @@ Everything that belongs to a server owner is in the folder [`brand`](../brand). 
 1. **Name it.** Set `name`, and set `id` to something that is only yours, such as `com.example.launcher`.
 2. **Choose the network.** Keep `network` and `hubs` to be part of ours, or set your own with at least one address in `hubs`. The launcher finds more Hubs by itself.
 3. **List your servers.** Put their ServerIDs into `servers`. `crustd id` prints the one of a node. With an empty list, the launcher shows every server of the game.
-4. **Give it your look.** Replace `logo.png` and `icon.svg`, and choose a `theme` and an accent colour.
+4. **Give it your look.** Replace `logo.svg` and `icon.svg`, and choose a `theme` and an accent colour.
 5. **Build the installer** with `npm run build`, as the [README](../README.md#build-it) describes.
 
 > [!WARNING]
@@ -21,13 +21,14 @@ Editors that know JSON Schema check the file while you type. If something is wro
 |---|---|
 | `name` | Name of the launcher and its window |
 | `id` | 3 to 64 letters, digits, dots or dashes |
-| `tagline` | Line under the heading, by language: `{"en": "…"}` |
-| `logo`, `background` | SVG, PNG, JPEG or WebP files in this folder, up to 8 MB |
+| `tagline` | Line beside the number of players if there is no chart, by language: `{"en": "…"}` |
+| `logo`, `background` | A square sign beside the name, and a picture behind the servers. SVG, PNG, JPEG or WebP files in this folder, up to 8 MB |
 | `theme`, `colors` | See [below](#colours) |
-| `links` | Entries at the bottom of the menu: `{"label": "Forum", "url": "https://…"}` |
+| `links` | Buttons at the end of the settings: `{"label": "Forum", "url": "https://…"}` |
 | `network` | 16 hexadecimal digits |
 | `hubs` | `https://192.0.2.1:8443#<HubID>`. With the HubID, nobody else can answer in its place |
 | `servers` | ServerIDs in the order in which players see them |
+| `history` | `https://` address of a collector that publishes how many players there were. Without it, there are no charts |
 | `game` | See [below](#the-game) |
 | `allow_networks` | For tests in a local network, such as `["192.168.1.0/24"]` |
 
@@ -42,12 +43,12 @@ Set `theme` to `dark`, `blue` or `light`. Then change single colours, for exampl
 
 | Name | Used for |
 |---|---|
-| `background` | The window behind the servers |
-| `panel`, `surface` | The menu, and the selected server, fields and buttons |
+| `background` | The window behind everything |
+| `panel`, `surface` | The rows at the top and bottom with the cards, and the open project with dialogs |
 | `line`, `line-strong` | Borders |
 | `text`, `muted` | Important and less important text |
-| `accent`, `on-accent` | The main button and the text on it |
-| `highlight` | The selected entry of the menu |
+| `accent`, `on-accent` | Charts, borders of what is selected and, a little darker, the main button. The text on it |
+| `highlight` | The selected entry of the menu and of the list |
 | `good`, `warning`, `bad` | Checks, warnings and bans. `good-back` and so on are the areas behind them |
 
 ## The game
@@ -130,22 +131,41 @@ A starter is a program of yours that starts the layer, shows the servers inside 
 "starter": {
   "program": "starter/my-starter.exe",
   "arguments": ["--extra", "1"],
-  "client": { "file": "client/my-client.dll", "argument": "--client" }
+  "clients": [
+    {
+      "name": "Example MP",
+      "game": "org.example.game",
+      "file": "my-client.dll",
+      "arguments": ["--client", "{file}"],
+      "is_loaded_by_starter": true
+    }
+  ]
 }
 ```
 
-`client` is the module that connects the game with a server. The launcher takes the one in its own folder, or else the newest one on the disks of the player.
+`clients` are the modules that connect the game with servers. The player brings them, and the launcher finds them on the disks. It uses the copy that the player has chosen, then the one in its own folder, then the newest one. With several modules, the list shows the servers of all of them, and only the module of the chosen server goes into the game.
+
+| Field | Meaning |
+|---|---|
+| `name` | What players call it. The settings remember it, so do not change it after your first release |
+| `game` | The `id` of the game that its servers announce |
+| `file` | The file by which it is found |
+| `with` | Files that must be in the same folder too |
+| `arguments` | For your starter. `{file}` is the path of the file, and `{folder}` its folder |
+| `modules` | The folder with the module itself, if it is another one than that of `file` |
+| `is_loaded_by_starter` | `true` if your starter can load it into any layer. Otherwise it works only with a layer that has a `modules_variable` |
 
 The starter gets these arguments, then your own, then `--report --` and the command of the layer:
 
 | Argument | Meaning |
 |---|---|
 | `--network`, `--hubs` | As in `brand.json`. Hubs have commas between them |
-| `--game`, `--title` | The `id` of the game, and the path of its program |
+| `--game`, `--title` | The `game` of the module, and the path of the program of the game |
 | `--nickname` | What the player wants to be called |
-| Your `argument` | The path of the client module |
-| `--mods-variable` | The `modules_variable` of the layer, if it has one. It is given only together with `client` |
+| `--history` | As in `brand.json`, if it is there |
 | `--join` | ServerID, if the player has chosen a server in the launcher |
+| The `arguments` of the module | See above |
+| `--mods-variable` | The `modules_variable` of the layer, if it has one and the starter loads the module |
 
 It writes one line to its standard output for each step: `finding`, `signing-in`, `starting` and `running`. If something is wrong, it writes `problem`, one of `no-chip`, `no-player`, `not-found`, `refused`, `not-ready` (the owner has not finished setting up the server), `incomplete` (something for joining is missing) and `unreachable`, and a text for the player, and ends with a code other than 0. The starter runs until the player leaves the game.
 

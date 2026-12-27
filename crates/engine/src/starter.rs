@@ -3,7 +3,7 @@
 //! standard output how it goes, one line each; `docs/branding.md` describes it.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +14,7 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use crate::brand::{Brand, Starter};
+use crate::brand::{Brand, Client, Starter};
 use crate::play::{Places, Stage, beside};
 use crate::problem::{Code, Problem, Result};
 use crate::text::clean;
@@ -29,6 +29,8 @@ pub struct Wish<'a> {
     pub nickname: &'a str,
     /// ServerID. Without it, the player chooses in the game.
     pub server: Option<&'a str>,
+    /// The module that goes into the game, and its file.
+    pub client: Option<(&'a Client, &'a Path)>,
 }
 
 /// The game and what runs it.
@@ -58,19 +60,30 @@ pub fn command(
         let hubs: Vec<_> = brand.hubs.iter().map(|hub| hub.to_full_text()).collect();
         option("--hubs", hubs.join(",").into());
     }
-    option("--game", brand.game.id.clone().into());
+    let game = wish
+        .client
+        .map_or(&brand.game.id, |(client, _)| &client.game);
+    option("--game", game.into());
     option("--title", target.game.into());
     option("--nickname", wish.nickname.into());
-    if let Some(wanted) = &starter.client {
-        let missing = || Problem::new(Code::ModuleMissing, wanted.file.display());
-        let client = places.client.as_ref().ok_or_else(missing)?;
-        option(&wanted.argument, client.into());
-        if let Some(variable) = target.modules_variable {
-            option("--mods-variable", variable.into());
-        }
+    if let Some(history) = &brand.history {
+        option("--history", history.as_str().into());
     }
     if let Some(server) = wish.server {
         option("--join", server.into());
+    }
+    if let Some((client, file)) = wish.client {
+        command.args(filled(client, file));
+        match target.modules_variable {
+            Some(variable) if client.is_loaded_by_starter => {
+                command.args(["--mods-variable", variable]);
+            }
+            Some(variable) => {
+                command.env(variable, client.modules_folder(file));
+            }
+            None if client.is_loaded_by_starter => {}
+            None => return Err(Problem::new(Code::LayerUnfit, &client.name)),
+        }
     }
     command.args(&starter.arguments).args(["--report", "--"]);
     let layer = target.layer;
@@ -89,10 +102,15 @@ pub fn command(
     Ok(command)
 }
 
-/// The client module: beside the launcher, or else where it was found.
-pub fn client(program: &Path, starter: &Starter, found: Option<PathBuf>) -> Option<PathBuf> {
-    let file = &starter.client.as_ref()?.file;
-    crate::game::file_in(program, file).or_else(|| found.filter(|found| found.is_file()))
+fn filled<'a>(client: &'a Client, file: &'a Path) -> impl Iterator<Item = OsString> + 'a {
+    client
+        .arguments
+        .iter()
+        .map(move |text| match text.as_str() {
+            "{file}" => file.into(),
+            "{folder}" => file.parent().unwrap_or(Path::new("")).into(),
+            text => text.into(),
+        })
 }
 
 /// A game that runs.

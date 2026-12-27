@@ -1,5 +1,4 @@
-// A landscape for each server, drawn from its ServerID. Servers cannot publish
-// pictures yet, and this way none has to be loaded from a stranger.
+// Landscapes for the invented servers of `demo.ts`, which have no pictures.
 import { svg } from "./icons";
 
 /** Sky below and above, then the hills from far to near. */

@@ -1,14 +1,18 @@
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result as AnyResult};
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
 use crustline_chip::keeper::{Keeper, Player as _, State};
 use crustline_client::catalog::Catalog;
 use crustline_client::gather::Question;
 use crustline_client::helper::{Banned, Guide, Later, Listed, Visit};
+use crustline_client::hub::HubClient;
 use crustline_client::hub_list::HubList;
 use crustline_client::hubs::{Found, HubChoice, Hubs};
 use crustline_client::launch::{game_visit, read_setup};
@@ -17,6 +21,7 @@ use crustline_client::profile::Profile;
 use crustline_client::visit::Visited;
 use crustline_core::compat::Setup;
 use crustline_core::phrase::Entropy;
+use crustline_core::picture::{PictureHash, Size};
 use crustline_core::record::{Network, SubjectId};
 use crustline_net::outgoing::resolve;
 use crustline_net::system_clock;
@@ -26,7 +31,8 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
-use crate::brand::{Brand, Look, Start, parse_id};
+use crate::brand::{Brand, Client, Look, Start, parse_id};
+use crate::charts::{self, Charts, Series, Totals};
 use crate::game::{self, Game, Wanted as WantedGame};
 use crate::history::History;
 use crate::layers::{self, Preset, Shown};
@@ -44,7 +50,15 @@ mod in_file;
 /// How many Hubs are asked, as in the terminal program.
 const HUBS: usize = 3;
 
+/// How long a look at the disks counts if some module is missing.
+const SEARCH_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
+/// Copies of one module that the player can choose from.
+const MAX_COPIES: usize = 9;
+/// How long the charts are kept.
+const KEPT: Duration = Duration::from_secs(5 * 60);
+
 const NO_ID: &str = "this is not a ServerID";
+const PICTURE_PATIENCE: Duration = Duration::from_secs(4);
 const PING_PATIENCE: Duration = Duration::from_secs(3);
 /// How often the launcher looks whether the window for the words is closed.
 const LOOK: Duration = Duration::from_millis(300);
@@ -75,11 +89,15 @@ pub struct Parts {
     service: Option<Arc<dyn Service>>,
     /// Held while the files of the player are in use.
     files: Mutex<()>,
-    /// Where the servers of the last list are, by their ServerIDs.
-    addresses: Mutex<HashMap<String, (String, u16)>>,
+    /// The servers of the last list, by their ServerIDs.
+    known: Mutex<HashMap<String, Known>>,
+    charts: Mutex<Option<Kept>>,
     /// Held while a game is started or runs.
     game: Mutex<()>,
 }
+
+/// When the charts were read, and what they were.
+type Kept = (Instant, Option<Arc<Charts>>);
 
 /// What the interface shows about the player.
 #[derive(Clone, Debug, Serialize)]
@@ -100,10 +118,18 @@ pub struct Installed {
     pub games: Vec<ShownGame>,
     /// The compatibility layers. Empty as well if the game needs none.
     pub layers: Vec<Shown>,
-    /// The module that connects the game with a server, if the brand names one.
-    pub client: Option<PathBuf>,
-    /// Nothing is missing, so there is no need to search.
+    /// The modules that connect the game with servers, all that the brand names.
+    pub clients: Vec<InstalledClient>,
+    /// Nothing is missing, or the disks were looked through not long ago, so
+    /// there is no need to search.
     pub is_complete: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct InstalledClient {
+    pub name: String,
+    /// Where copies of it are, the one that is used first.
+    pub files: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -157,7 +183,8 @@ impl Engine {
             data,
             service,
             files: Mutex::default(),
-            addresses: Mutex::default(),
+            known: Mutex::default(),
+            charts: Mutex::default(),
             game: Mutex::default(),
         })))
     }
@@ -307,12 +334,20 @@ impl Engine {
             }
             _ => Vec::new(),
         };
-        let client = self.client();
-        let needs_client = start.starter().is_some_and(|it| it.client.is_some());
+        let clients = start.clients().iter().map(|client| InstalledClient {
+            name: client.name.clone(),
+            files: self.client_files(client, &settings),
+        });
+        let clients: Vec<_> = clients.collect();
         let has_layer = layers.iter().any(|layer| layer.is_ready);
-        let is_complete = (!games.is_empty() || !self.look.asks_for_game)
-            && (has_layer || !self.look.uses_layers)
-            && (client.is_some() || !needs_client);
+        let has_all = (!games.is_empty() || !self.look.asks_for_game)
+            && (has_layer || !self.look.uses_layers);
+        // Few players have every module, and nobody should wait for the disks
+        // at each start because of that.
+        let mut missing = clients.iter().filter(|client| client.files.is_empty());
+        let searched = History::read(&self.history_path()).searched;
+        let is_recent = system_clock().saturating_sub(searched) < SEARCH_AGAIN_MS;
+        let is_complete = has_all && (is_recent || missing.next().is_none());
         let games = games
             .into_iter()
             .enumerate()
@@ -324,7 +359,7 @@ impl Engine {
         Ok(Installed {
             games: games.collect(),
             layers,
-            client,
+            clients,
             is_complete,
         })
     }
@@ -335,30 +370,75 @@ impl Engine {
             Start::Layer { layers, .. } => layers.clone(),
             _ => Vec::new(),
         };
-        let starter = self.brand.game.start.starter();
-        let client = starter.and_then(|starter| starter.client.clone());
+        let clients = self.brand.game.start.clients().to_vec();
+        let near = self.near(&presets, &clients);
         let work = move || {
-            let client = client.as_ref().map(|client| client.file.as_path());
             let mut files: Vec<_> = presets.iter().map(Preset::inner_path).collect();
-            files.extend(client);
-            let found = game::search(wanted.as_ref(), &files);
-            let (clients, mut layers): (Vec<_>, Vec<_>) = found
+            files.extend(clients.iter().map(|client| client.file.as_path()));
+            let mut found = game::search(wanted.as_ref(), &files, near);
+            let clients = clients.iter().map(|client| {
+                let copies = found.files.iter();
+                let copies = copies.filter(|path| ends_with(path, &client.file));
+                let copies = copies.filter(|path| {
+                    let folder = path.ancestors().nth(client.file.components().count());
+                    folder.is_some_and(|folder| client.in_folder(folder).is_some())
+                });
+                let mut copies: Vec<_> = copies.cloned().collect();
+                let time = |path: &PathBuf| path.metadata().and_then(|file| file.modified()).ok();
+                copies.sort_by_cached_key(|path| Reverse(time(path)));
+                copies.dedup();
+                copies.truncate(MAX_COPIES);
+                (client.name.clone(), copies)
+            });
+            let clients: BTreeMap<_, _> = clients.collect();
+            found
                 .files
-                .into_iter()
-                .partition(|path| client.is_some_and(|client| ends_with(path, client)));
-            layers.retain(|program| presets.iter().any(|preset| preset.fits(program)));
-            // The disks can have several versions of it.
-            let time = |path: &PathBuf| path.metadata().and_then(|file| file.modified()).ok();
-            (found.games, layers, clients.into_iter().max_by_key(time))
+                .retain(|program| presets.iter().any(|preset| preset.fits(program)));
+            (found.games, found.files, clients)
         };
         let found = tokio::task::spawn_blocking(work).await;
-        let (games, layers, client) = found.context("the search was interrupted")?;
+        let (games, layers, clients) = found.context("the search was interrupted")?;
         let _files = self.files.lock().await;
         self.change_history(|history| {
             history.games = games;
             history.layers = layers;
-            history.client = client;
+            history.clients = clients;
+            history.searched = system_clock();
         })
+    }
+
+    /// Where a layer or a module is likely: beside the launcher, and in the
+    /// folders that installers make for each user.
+    fn near(&self, presets: &[Preset], clients: &[Client]) -> Vec<PathBuf> {
+        let mut near = vec![self.program.clone()];
+        if let Some(local) = game::variable("LOCALAPPDATA") {
+            let layers = presets.iter().filter_map(|preset| {
+                let first = preset.program.components().next()?;
+                Some(first.as_os_str())
+            });
+            let clients = clients.iter().map(|client| client.name.as_ref());
+            let names: BTreeSet<_> = layers.chain(clients).collect();
+            for folder in [local.clone(), local.join("Programs")] {
+                near.extend(names.iter().map(|name| folder.join(name)));
+            }
+        }
+        near.retain(|folder| folder.is_dir());
+        near
+    }
+
+    /// The module with this name in a folder that the player has chosen, or
+    /// somewhere below. `None` if it is not there.
+    pub async fn client_in(&self, name: &str, directory: &Path) -> Option<PathBuf> {
+        let client = self.client_named(name)?.clone();
+        let directory = directory.to_owned();
+        let work =
+            move || game::find_below(&directory, &client.file, |folder| client.in_folder(folder));
+        tokio::task::spawn_blocking(work).await.ok()?
+    }
+
+    fn client_named(&self, name: &str) -> Option<&Client> {
+        let mut clients = self.brand.game.start.clients().iter();
+        clients.find(|client| client.name == name)
     }
 
     /// The game in a folder that the player has chosen. `None` if there is no
@@ -400,16 +480,54 @@ impl Engine {
         let layers = self.layer_programs(settings);
         let places = Places::new(&self.program, settings, game, &layers);
         let layers = layers::list(presets, &places.layers(), places.added_layers);
-        let chosen = layers::chosen(&layers, places.layer);
+        let with_modules = self.brand.game.start.wants_modules();
+        let chosen = layers::chosen(&layers, places.layer, with_modules);
         let is_chosen = |layer| chosen.is_some_and(|chosen| chosen == layer);
         let shown = layers.iter().map(|layer| layer.show(is_chosen(layer)));
         shown.collect()
     }
 
-    fn client(&self) -> Option<PathBuf> {
-        let starter = self.brand.game.start.starter()?;
-        let found = History::read(&self.history_path()).client;
-        starter::client(&self.program, starter, found)
+    /// The copies of a module that are still there: what the player has chosen,
+    /// then the one beside the launcher, then what was found.
+    fn client_files(&self, client: &Client, settings: &Settings) -> Vec<PathBuf> {
+        let chosen = settings.clients.get(&client.name).cloned();
+        let beside = client.in_folder(&self.program);
+        let found = History::read(&self.history_path()).clients;
+        let found = found.get(&client.name).into_iter().flatten().cloned();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for file in chosen.into_iter().chain(beside).chain(found) {
+            if file.is_file() && !files.contains(&file) {
+                files.push(file);
+            }
+        }
+        files
+    }
+
+    /// The module that takes the player to this server, or the one that the
+    /// player wants. `None` if the game needs none.
+    async fn client_for(
+        &self,
+        server: Option<&str>,
+        wish: Option<&str>,
+    ) -> Result<Option<&Client>> {
+        let clients = self.brand.game.start.clients();
+        if let [] | [_] = clients {
+            return Ok(clients.first());
+        }
+        let game = match server {
+            Some(id) => {
+                let known = self.known.lock().await;
+                let game = known.get(id).map(|known| known.game.clone());
+                Some(game.ok_or(Code::Unreachable)?)
+            }
+            None => None,
+        };
+        let mut clients = clients.iter();
+        let client = clients.find(|client| match &game {
+            Some(game) => client.game == *game,
+            None => Some(client.name.as_str()) == wish,
+        });
+        Ok(Some(client.ok_or(Code::ClientMissing)?))
     }
 
     /// Those that were found and those that the player has added.
@@ -427,7 +545,12 @@ impl Engine {
         // Looking around is possible without a player.
         let profile = self.profile().ok();
         let mut hubs = self.hubs()?;
-        let question = Question::Servers(Some(self.brand.game.id.clone()));
+        let game = match self.brand.game.ids().as_slice() {
+            [game] => Some((*game).to_owned()),
+            // One question is faster than one for each game.
+            _ => None,
+        };
+        let question = Question::Servers(game);
         let (found, problem) = match hubs.ask(&question).await {
             Ok(found) => (found, None),
             Err(error) => {
@@ -442,28 +565,81 @@ impl Engine {
         let history = History::read(&self.history_path());
         let profile = profile.as_ref();
         let servers = servers::list(&self.brand, &self.setup, profile, &history, &found);
-        *self.addresses.lock().await = addresses(profile, &found);
+        let projects = servers::projects(&found.catalog, &history, &servers);
+        *self.known.lock().await = known(profile, &found);
         if problem.is_none() {
             hubs.remember(Vec::new()).await;
         }
         Ok(List {
             servers,
+            projects,
             asked: found.asked,
             problem,
         })
     }
 
+    /// For a server or a whole project.
     pub async fn set_favourite(&self, server: &str, is_favourite: bool) -> Result<()> {
         parse_id(server).context(NO_ID)?;
         let _files = self.files.lock().await;
         self.change_history(|history| history.set_favourite(server, is_favourite))
     }
 
+    /// A picture of the list as a `data:` address, by its SHA-256. `None` if no
+    /// Hub has it.
+    pub async fn picture(&self, hash: &str) -> Result<Option<String>> {
+        let mut bytes = [0; 32];
+        hex::decode_to_slice(hash, &mut bytes).context("this is not a SHA-256")?;
+        let network = self.network()?;
+        for address in &self.brand.hubs {
+            let hub = HubClient::new(address.clone(), network);
+            let asked = timeout(
+                PICTURE_PATIENCE,
+                hub.picture(PictureHash(bytes), Size::List),
+            );
+            if let Ok(Ok(Some(picture))) = asked.await {
+                let kind = picture.format().media_type();
+                let text = BASE64_STANDARD.encode(picture.bytes());
+                return Ok(Some(format!("data:{kind};base64,{text}")));
+            }
+        }
+        Ok(None)
+    }
+
+    /// How many players there were on all servers of this launcher. `None` if
+    /// the brand names no history or it cannot be read.
+    pub async fn history(&self) -> Option<Totals> {
+        Some(self.charts().await?.totals())
+    }
+
+    /// The same for the last day of some servers together.
+    pub async fn server_history(&self, servers: &[String]) -> Option<Series> {
+        self.charts().await?.servers(servers)
+    }
+
+    async fn charts(&self) -> Option<Arc<Charts>> {
+        let base = self.brand.history.as_ref()?;
+        let mut kept = self.charts.lock().await;
+        if let Some((read, charts)) = &*kept
+            && read.elapsed() < KEPT
+        {
+            return charts.clone();
+        }
+        let charts = charts::read(base, &self.brand.game.ids()).await;
+        // A failure counts too, or every server would ask again.
+        let charts = charts
+            .inspect_err(|error| eprintln!("no history: {error:#}"))
+            .ok()
+            .map(Arc::new);
+        *kept = Some((Instant::now(), charts.clone()));
+        charts
+    }
+
     /// How long a server of the last list takes to answer, in milliseconds.
     /// `None` if it does not. The server sees the address of the player.
     pub async fn ping(&self, server: &str) -> Result<Option<u64>> {
-        let address = self.addresses.lock().await.get(server).cloned();
-        let Some((host, port)) = address else {
+        let known = self.known.lock().await.get(server).cloned();
+        let Some((host, port)) = known.and_then(|known| known.address) else {
             return Ok(None);
         };
         let answer = async {
@@ -481,11 +657,12 @@ impl Engine {
     /// Signs in to a server and starts the game. Without a server, the player
     /// chooses one in the game, if the brand has a starter for that.
     /// `accept_unknown` is the decision of the player to try a server that may
-    /// not fit. For a game that the launcher starts itself, this returns when
-    /// the game ends.
+    /// not fit. `client` names the module for a game without a server. For a
+    /// game that the launcher starts itself, this returns when the game ends.
     pub async fn play(
         &self,
         server: Option<&str>,
+        client: Option<&str>,
         accept_unknown: bool,
         on_stage: impl Fn(Stage),
     ) -> Result<()> {
@@ -500,9 +677,19 @@ impl Engine {
         let game = self.games(&settings).into_iter().next();
         let game = game.map(|game| game.directory);
         let layers = self.layer_programs(&settings);
-        let mut places = Places::new(&self.program, &settings, game.as_deref(), &layers);
-        places.client = self.client();
-        let ready = play::prepare(&self.brand, &places, &Wish { nickname, server })?;
+        let places = Places::new(&self.program, &settings, game.as_deref(), &layers);
+        let client = self.client_for(server, client).await?;
+        let file = client.map(|client| {
+            let file = self.client_files(client, &settings).into_iter().next();
+            file.ok_or_else(|| Problem::new(Code::ClientMissing, &client.name))
+        });
+        let file = file.transpose()?;
+        let wish = Wish {
+            nickname,
+            server,
+            client: client.zip(file.as_deref()),
+        };
+        let ready = play::prepare(&self.brand, &places, &wish)?;
         let prepared = match ready {
             Ready::Starter(command) => {
                 // The player can look at the list while the game runs.
@@ -702,16 +889,29 @@ fn use_window(
     })
 }
 
-/// The addresses from the Hubs, and otherwise those from the last visit.
-fn addresses(profile: Option<&Profile>, found: &Found) -> HashMap<String, (String, u16)> {
+/// What the launcher needs to know about a server of the list.
+#[derive(Clone)]
+struct Known {
+    address: Option<(String, u16)>,
+    game: String,
+}
+
+/// What the Hubs say, and otherwise what is known from the last visit.
+fn known(profile: Option<&Profile>, found: &Found) -> HashMap<String, Known> {
     let saved = profile.iter().flat_map(|profile| profile.servers());
-    let saved = saved.map(|(id, server)| (id, server.endpoints()));
-    let listed = found.catalog.servers.iter();
-    let listed = listed.map(|server| (server.id, server.announcement.endpoints.clone()));
-    let known = saved.chain(listed);
-    known
-        .filter_map(|(id, endpoints)| Some((hex::encode(id.0), sign_in_address(&endpoints)?)))
-        .collect()
+    let saved = saved.map(|(id, server)| {
+        let game = server.announcement().map(|said| said.game);
+        (id, server.endpoints(), game.unwrap_or_default())
+    });
+    let listed = found.catalog.servers.iter().map(|server| {
+        let said = &server.announcement;
+        (server.id, said.endpoints.clone(), said.game.clone())
+    });
+    let known = saved.chain(listed).map(|(id, endpoints, game)| {
+        let address = sign_in_address(&endpoints);
+        (hex::encode(id.0), Known { address, game })
+    });
+    known.collect()
 }
 
 /// A game that the launcher has started may show the list and change the
@@ -735,8 +935,11 @@ fn listed(server: servers::Server) -> Listed {
         name: server.name,
         players: server.players,
         max_players: server.max_players,
+        queue: server.queue,
         languages: server.languages,
         mode: server.mode,
+        summary: server.summary,
+        picture: server.picture,
         fit: match server.fit {
             Fit::Yes => "yes",
             Fit::No => "no",

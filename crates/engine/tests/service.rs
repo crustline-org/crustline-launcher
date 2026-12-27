@@ -145,7 +145,7 @@ impl World {
 
     async fn play(&self) -> Code {
         let server = "05".repeat(32);
-        let played = self.engine.play(Some(&server), false, |_| {}).await;
+        let played = self.engine.play(Some(&server), None, false, |_| {}).await;
         played.unwrap_err().code
     }
 }

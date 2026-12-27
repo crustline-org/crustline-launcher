@@ -4,6 +4,7 @@
 //! launcher with another interface can use this library in the same way.
 
 pub mod brand;
+mod charts;
 mod choices;
 mod engine;
 mod game;
@@ -19,10 +20,11 @@ mod settings;
 mod starter;
 mod text;
 
-pub use engine::{Engine, Installed, Player, PlayerState, ShownGame};
+pub use charts::{Series, Totals};
+pub use engine::{Engine, Installed, InstalledClient, Player, PlayerState, ShownGame};
 pub use layers::Shown as Layer;
 pub use play::Stage;
 pub use problem::{Code, Problem};
-pub use servers::{Fit, List, Server};
+pub use servers::{Fit, List, Project, Server};
 pub use service::{Service, Wanted, Window};
 pub use settings::Settings;

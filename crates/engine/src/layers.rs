@@ -140,6 +140,11 @@ impl Layer {
         choices.map(Choices::of_this_computer).unwrap_or_default()
     }
 
+    /// Whether it loads modules itself.
+    pub fn takes_modules(&self) -> bool {
+        self.modules_variable().is_some()
+    }
+
     pub fn modules_variable(&self) -> Option<&str> {
         self.preset.as_ref()?.modules_variable.as_deref()
     }
@@ -240,11 +245,19 @@ pub fn list(presets: &[Preset], places: &Places, added: &[PathBuf]) -> Vec<Layer
 }
 
 /// The choice of the player or, without one, the first layer that works.
-pub fn chosen<'a>(layers: &'a [Layer], choice: Option<&Path>) -> Option<&'a Layer> {
-    match choice {
-        Some(program) => layers.iter().find(|layer| layer.program == program),
-        None => layers.iter().find(|layer| is_program(&layer.program)),
+/// `with_modules` prefers one that loads modules itself.
+pub fn chosen<'a>(
+    layers: &'a [Layer],
+    choice: Option<&Path>,
+    with_modules: bool,
+) -> Option<&'a Layer> {
+    if let Some(program) = choice {
+        return layers.iter().find(|layer| layer.program == program);
     }
+    let mut ready = layers.iter().filter(|layer| is_program(&layer.program));
+    let first = ready.clone().next();
+    let fitting = ready.find(|layer| with_modules && layer.takes_modules());
+    fitting.or(first)
 }
 
 /// Looks at the file without running it.
@@ -383,11 +396,16 @@ mod tests {
         assert_eq!(programs, [one.clone(), two, own.clone(), gone.clone()]);
         assert_eq!(layers[2].name(), "own");
 
-        assert_eq!(chosen(&layers, None).unwrap().program, one);
-        assert_eq!(chosen(&layers, Some(&own)).unwrap().program, own);
-        assert!(!chosen(&layers, Some(&gone)).unwrap().show(true).is_ready);
+        assert_eq!(chosen(&layers, None, false).unwrap().program, one);
+        assert_eq!(chosen(&layers, Some(&own), true).unwrap().program, own);
+        assert!(
+            !chosen(&layers, Some(&gone), false)
+                .unwrap()
+                .show(true)
+                .is_ready
+        );
         // A choice that has disappeared is not silently replaced.
-        assert!(chosen(&layers, Some(Path::new("other.exe"))).is_none());
+        assert!(chosen(&layers, Some(Path::new("other.exe")), false).is_none());
     }
 
     #[test]

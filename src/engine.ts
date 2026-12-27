@@ -14,8 +14,10 @@ export interface Look {
   has_own_servers: boolean;
   asks_for_game: boolean;
   uses_layers: boolean;
-  /** Name of the module that connects the game with a server, if one is needed. */
-  client: string | null;
+  /** The modules that connect the game with servers, and the game of those servers. */
+  clients: { name: string; game: string }[];
+  /** There are charts of how many players there were. */
+  has_history: boolean;
   /** The game shows the servers itself and can start without one. */
   starts_alone: boolean;
 }
@@ -26,6 +28,8 @@ export interface Settings {
   game_directory: string | null;
   layer: string | null;
   added_layers: string[];
+  /** Files of modules that the player has chosen, by the names of the modules. */
+  clients: Record<string, string>;
   phrase_saved: boolean;
 }
 
@@ -48,7 +52,8 @@ export interface Game {
 export interface Installed {
   games: Game[];
   layers: Layer[];
-  client: string | null;
+  /** Every module of the brand, and where copies of it are. The first one is used. */
+  clients: { name: string; files: string[] }[];
   is_complete: boolean;
 }
 
@@ -66,17 +71,50 @@ export interface Server {
   name: string;
   players: number | null;
   max_players: number | null;
+  /** How many wait for a free place. */
+  queue: number | null;
+  /** Says which module it needs. */
+  game: string;
+  /** The project to which it belongs. */
+  project: string | null;
   hubs: number;
   is_saved: boolean;
   /** Codes such as `en`, the main one first. */
   languages: string[];
   mode: string | null;
+  summary: string | null;
+  /** SHA-256, for `picture`. */
+  picture: string | null;
   is_favourite: boolean;
   /** In Unix milliseconds. */
   played: number | null;
   ban: { text: string; at: number } | null;
   fit: "yes" | "no" | "unknown";
   reasons: string[];
+}
+
+/** Several servers that belong together. */
+export interface Project {
+  id: string;
+  name: string;
+  languages: string[];
+  mode: string | null;
+  summary: string | null;
+  picture: string | null;
+  is_favourite: boolean;
+}
+
+/** Average numbers of players, oldest first. Times are in milliseconds. */
+export interface Series {
+  from: number;
+  step: number;
+  /** `null` where nothing was measured. */
+  players: (number | null)[];
+}
+
+export interface Totals {
+  day: Series;
+  week: Series;
 }
 
 export interface Problem {
@@ -86,6 +124,7 @@ export interface Problem {
 
 export interface ServerList {
   servers: Server[];
+  projects: Project[];
   asked: number;
   problem: Problem | null;
 }
@@ -107,12 +146,29 @@ export interface Engine {
   installed(search: boolean): Promise<Installed>;
   /** The game in this folder, or `null` if there is none that fits. */
   gameIn(directory: string): Promise<Game | null>;
+  /** The file of this module in the folder or below, or `null` if it is not there. */
+  clientIn(name: string, directory: string): Promise<string | null>;
   servers(): Promise<ServerList>;
+  /** A `data:` address, or `null` if nobody has the picture. */
+  picture(hash: string): Promise<string | null>;
+  /** All servers together. */
+  history(): Promise<Totals | null>;
+  /** The last day of these servers together. */
+  serverHistory(servers: string[]): Promise<Series | null>;
+  /** For a server or a project. */
   setFavourite(server: string, isFavourite: boolean): Promise<void>;
   /** In milliseconds, or `null` if the server does not answer. */
   ping(server: string): Promise<number | null>;
-  /** Without a server, the player chooses in the game. Only if `starts_alone`. */
-  play(server: string | null, acceptUnknown: boolean, onStage: (stage: Stage) => void): Promise<void>;
+  /**
+   * Without a server, the player chooses in the game. Only if `starts_alone`,
+   * and then `client` names the module.
+   */
+  play(
+    server: string | null,
+    client: string | null,
+    acceptUnknown: boolean,
+    onStage: (stage: Stage) => void,
+  ): Promise<void>;
   chooseDirectory(): Promise<string | null>;
   chooseProgram(): Promise<string | null>;
   openLink(index: number): Promise<void>;
@@ -128,11 +184,15 @@ const real: Engine = {
   changeSettings: (settings) => invoke("change_settings", { settings }),
   installed: (search) => invoke("installed", { search }),
   gameIn: (directory) => invoke("game_in", { directory }),
+  clientIn: (name, directory) => invoke("client_in", { name, directory }),
   servers: () => invoke("servers"),
+  picture: (hash) => invoke("picture", { hash }),
+  history: () => invoke("history"),
+  serverHistory: (servers) => invoke("server_history", { servers }),
   setFavourite: (server, isFavourite) => invoke("set_favourite", { server, isFavourite }),
   ping: (server) => invoke("ping", { server }),
-  play: (server, acceptUnknown, onStage) =>
-    invoke("play", { server, acceptUnknown, onStage: new Channel(onStage) }),
+  play: (server, client, acceptUnknown, onStage) =>
+    invoke("play", { server, client, acceptUnknown, onStage: new Channel(onStage) }),
   chooseDirectory: () => invoke("choose_directory"),
   chooseProgram: () => invoke("choose_program"),
   openLink: (index) => invoke("open_link", { index }),
