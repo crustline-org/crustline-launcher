@@ -118,6 +118,7 @@
   "problem.wrong_nickname": "A nickname has 3 to 24 Latin letters, digits or signs such as _ and no spaces.",
   "problem.no_hub": "No server list can be reached. You can still join servers that you have joined before.",
   "problem.unreachable": "The server does not answer. Try again later.",
+  "problem.not_ready": "The server let you in, but its owner has not finished setting it up. Try again later or choose another one.",
   "problem.impostor": "Somebody else answers at the address of this server. For your safety, you were not signed in.",
   "problem.refused": "The server does not let you in. It says:",
   "problem.device_required": "To play, you need a computer with a TPM 2.0 chip that the launcher can use. The chip may be switched off in the BIOS. On Linux, the launcher cannot use it yet.",

@@ -123,6 +123,8 @@ fn read(line: &[u8]) -> Option<Line> {
                 "no-player" => Code::NoPlayer,
                 "not-found" | "unreachable" => Code::Unreachable,
                 "refused" => Code::Refused,
+                "not-ready" => Code::NotReady,
+                "incomplete" => Code::ModuleMissing,
                 _ => return Some(Line::Problem(Problem::new(Code::GameFailed, clean(rest)))),
             };
             Line::Problem(Problem::new(code, clean(text)))
@@ -235,6 +237,8 @@ mod tests {
         assert_eq!(read(line.as_bytes()), Some(Line::Problem(refused)));
         let chip = Problem::from(Code::DeviceRequired);
         assert_eq!(read(b"problem no-chip"), Some(Line::Problem(chip)));
+        let setup = Problem::from(Code::NotReady);
+        assert_eq!(read(b"problem not-ready"), Some(Line::Problem(setup)));
         let unknown = Problem::new(Code::GameFailed, "sleepy very");
         assert_eq!(read(b"problem sleepy very"), Some(Line::Problem(unknown)));
         assert_eq!(read(b"dancing"), None);

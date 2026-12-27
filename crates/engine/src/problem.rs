@@ -31,6 +31,9 @@ pub enum Code {
     NoHub,
     /// The server cannot be found or does not answer.
     Unreachable,
+    /// The server lets the player in, but its owner has not finished setting it
+    /// up for this game.
+    NotReady,
     /// Something else answers at the address of the server.
     Impostor,
     /// The server does not let the player in and says why.

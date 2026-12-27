@@ -145,7 +145,7 @@ The starter gets these arguments, then your own, then `--report --` and the comm
 | `--mods-variable` | The `modules_variable` of the layer, if it has one. It is given only together with `client` |
 | `--join` | ServerID, if the player has chosen a server in the launcher |
 
-It writes one line to its standard output for each step: `finding`, `signing-in`, `starting` and `running`. If something is wrong, it writes `problem`, one of `no-chip`, `no-player`, `not-found`, `refused` and `unreachable`, and a text for the player, and ends with a code other than 0. The starter runs until the player leaves the game.
+It writes one line to its standard output for each step: `finding`, `signing-in`, `starting` and `running`. If something is wrong, it writes `problem`, one of `no-chip`, `no-player`, `not-found`, `refused`, `not-ready` (the owner has not finished setting up the server), `incomplete` (something for joining is missing) and `unreachable`, and a text for the player, and ends with a code other than 0. The starter runs until the player leaves the game.
 
 ## Change more than the brand
 
