@@ -96,10 +96,16 @@ class Launcher {
     setInterval(() => {
       if (!document.hidden) void this.refresh();
     }, REFRESH_MS);
-    if (!this.player.exists) {
-      await welcome(this.engine, this.player);
-      await this.reloadPlayer();
-    }
+    await this.welcome();
+  }
+
+  private async welcome() {
+    const { state, in_service, settings } = this.player;
+    // The service can have a player of another launcher, and this one no name.
+    const isNamed = settings.nickname !== "" || !in_service;
+    if (state === "ready" && isNamed) return;
+    await welcome(this.engine, this.player);
+    await this.reloadPlayer();
   }
 
   private setLanguage() {
@@ -110,6 +116,7 @@ class Launcher {
     this.player = await this.engine.player();
     this.setLanguage();
     this.draw();
+    if (this.player.state !== "ready") return this.welcome();
     await this.checkGame();
   }
 
@@ -152,7 +159,7 @@ class Launcher {
       item("gear", t("settings"), () => void this.openSettings()),
       el("div", { class: "space" }),
       ...look.links.map((link, index) => item("link", link.label, () => void this.engine.openLink(index))),
-      ...(player.exists
+      ...(player.state === "ready"
         ? [
             el(
               "button",
@@ -255,9 +262,9 @@ class Launcher {
   }
 
   private drawNotice() {
-    const isAtRisk = this.player.exists && !this.player.settings.phrase_saved;
+    const isAtRisk = this.player.state === "ready" && !this.player.settings.phrase_saved;
     const show = async () => {
-      await showPhrase(this.engine);
+      await showPhrase(this.engine, this.player);
       await this.reloadPlayer();
     };
     const problem = this.list?.problem;
@@ -416,9 +423,13 @@ class Launcher {
         ? check("bad", t("game.missing"), t("game.missing_text"))
         : check("good", t("game.found"), this.game ?? "");
     const ban = server.ban;
+    const chipLine = this.player.has_chip
+      ? check("good", t("chip.found"), "")
+      : check("bad", t("chip.missing"), t("chip.missing_text"));
     return [
       ...(this.look.asks_for_game && this.game !== undefined ? [gameLine] : []),
       lines[server.fit](),
+      ...(this.player.in_service ? [chipLine] : []),
       ban
         ? check("bad", t("ban.yes", { date: new Date(ban.at).toLocaleDateString(lang) }), ban.text)
         : server.played !== null
@@ -428,7 +439,7 @@ class Launcher {
   }
 
   private canPlay(server: Server): boolean {
-    return server.fit !== "no" && this.player.exists;
+    return server.fit !== "no" && this.player.state === "ready" && this.player.has_chip;
   }
 
   private play(server: Server) {

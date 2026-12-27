@@ -23,7 +23,11 @@ export interface Settings {
 }
 
 export interface Player {
-  exists: boolean;
+  /** `unmoved`: the launcher holds the player from before, and the service should. */
+  state: "missing" | "unmoved" | "ready";
+  /** The Crustline service holds the player, and only its own window shows the words. */
+  in_service: boolean;
+  has_chip: boolean;
   settings: Settings;
 }
 
@@ -62,6 +66,9 @@ export type Stage = "signing_in" | "starting" | "running";
 export interface Engine {
   look(): Promise<Look>;
   player(): Promise<Player>;
+  /** Only with a service. Opens its window, and returns when that is closed. */
+  openWords(): Promise<void>;
+  /** This and the next two: only without a service. */
   createPlayer(): Promise<void>;
   restorePlayer(phrase: string): Promise<void>;
   phrase(): Promise<string>;
@@ -80,6 +87,7 @@ export interface Engine {
 const real: Engine = {
   look: () => invoke("look"),
   player: () => invoke("player"),
+  openWords: () => invoke("open_words"),
   createPlayer: () => invoke("create_player"),
   restorePlayer: (phrase) => invoke("restore_player", { phrase }),
   phrase: () => invoke("phrase"),

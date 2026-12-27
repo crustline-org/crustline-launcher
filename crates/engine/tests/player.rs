@@ -1,11 +1,15 @@
-//! What a player does before the first server.
+//! What a player does before the first server. Where the service holds the
+//! player, `service.rs` tests the rest.
 
 use std::fs;
 use std::path::Path;
 
+#[cfg(not(windows))]
+use crustline_launcher_engine::PlayerState;
 use crustline_launcher_engine::{Code, Engine, Settings};
 use serde_json::json;
 
+#[cfg(not(windows))]
 const PHRASE_WORDS: usize = 24;
 
 fn engine(directory: &Path, network: Option<&str>) -> Engine {
@@ -17,6 +21,7 @@ fn engine(directory: &Path, network: Option<&str>) -> Engine {
     Engine::open(directory, directory, &directory.join("data")).unwrap()
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn the_phrase_brings_the_player_to_another_computer() {
     let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -42,19 +47,25 @@ async fn the_phrase_brings_the_player_to_another_computer() {
     assert_eq!(*engine_new.phrase().await.unwrap(), *phrase);
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_damaged_player_is_not_replaced() {
     let directory = tempfile::tempdir().unwrap();
     let engine = engine(directory.path(), Some("0011223344556677"));
     let folder = directory.path().join("data/com.example.launcher");
     fs::write(folder.join("player.profile"), "damaged").unwrap();
-    assert!(engine.player().await.unwrap().exists);
+    let player = engine.player().await.unwrap();
+    assert_eq!(
+        (player.state, player.in_service),
+        (PlayerState::Ready, false)
+    );
     let error = engine.phrase().await.unwrap_err();
     assert_eq!(error.code, Code::PlayerUnreadable);
     let error = engine.create_player().await.unwrap_err();
     assert_eq!(error.code, Code::PlayerExists);
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_launcher_without_a_network_says_so() {
     let directory = tempfile::tempdir().unwrap();
@@ -83,6 +94,7 @@ async fn settings_are_kept_and_checked() {
     assert_eq!(engine.player().await.unwrap().settings, settings);
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn the_player_says_where_the_game_is() {
     let directory = tempfile::tempdir().unwrap();

@@ -74,8 +74,39 @@ function nicknameField(value: string): HTMLInputElement {
   return el("input", { value, maxlength: 24, required: true, autocomplete: "off", spellcheck: "false" });
 }
 
-/** Leads a new player to a key. Resolves when there is one. */
+/** Leads to a player. Resolves when there is one. */
 export function welcome(engine: Engine, player: Player): Promise<void> {
+  return player.in_service ? welcomeInService(engine, player) : welcomeInFile(engine, player);
+}
+
+/** The window of the service makes the player, or takes it from this launcher. */
+function welcomeInService(engine: Engine, player: Player): Promise<void> {
+  return new Promise((resolve) => {
+    const kind = player.state === "unmoved" ? "move" : "service";
+    const { body, close } = openDialog(t(`${kind}.title`), false);
+    const nickname = nicknameField(player.settings.nickname);
+    const form = el(
+      "form",
+      {},
+      el("p", {}, t(`${kind}.text`)),
+      el("p", {}, t("service.window")),
+      el("label", {}, t("welcome.nickname"), nickname),
+      el("div", { class: "actions" }, el("button", { class: "primary" }, t("continue"))),
+    );
+    submit(form, async () => {
+      const { settings } = await engine.player();
+      await engine.changeSettings({ ...settings, nickname: nickname.value.trim() });
+      // Another launcher may have made the player already.
+      if (player.state !== "ready") await engine.openWords();
+      close();
+      resolve();
+    });
+    body.replaceChildren(form);
+    nickname.focus();
+  });
+}
+
+function welcomeInFile(engine: Engine, player: Player): Promise<void> {
   return new Promise((resolve) => {
     const { body, heading, close } = openDialog(t("welcome.title"), false);
     const nickname = nicknameField(player.settings.nickname);
@@ -101,7 +132,7 @@ export function welcome(engine: Engine, player: Player): Promise<void> {
         await saveNickname();
         await engine.createPlayer();
         close();
-        await showPhrase(engine);
+        await showPhraseHere(engine);
         resolve();
       });
       body.replaceChildren(form);
@@ -144,8 +175,32 @@ export function welcome(engine: Engine, player: Player): Promise<void> {
   });
 }
 
-/** Shows the recovery phrase and asks whether it is written down. */
-export async function showPhrase(engine: Engine): Promise<void> {
+/** Shows the recovery phrase, here or in the window of the service. */
+export function showPhrase(engine: Engine, player: Player): Promise<void> {
+  return player.in_service ? showPhraseInService(engine) : showPhraseHere(engine);
+}
+
+async function showPhraseInService(engine: Engine): Promise<void> {
+  const { body, close } = openDialog(t("phrase.title"), false);
+  body.replaceChildren(el("p", { role: "status" }, t("service.window")));
+  try {
+    await engine.openWords();
+  } catch (error) {
+    const problem = toProblem(error);
+    // Whoever removes the player in the window knows that it is gone.
+    if (problem.code !== "no_player") {
+      await new Promise<void>((resolve) => {
+        const done = el("button", { type: "button", class: "primary", onclick: () => resolve() }, t("close"));
+        body.replaceChildren(problemView(problem), el("div", { class: "actions" }, done));
+        done.focus();
+      });
+    }
+  }
+  close();
+}
+
+/** Asks as well whether it is written down. */
+async function showPhraseHere(engine: Engine): Promise<void> {
   const [phrase, player] = await Promise.all([engine.phrase(), engine.player()]);
   return new Promise((resolve) => {
     const finish = () => {
@@ -201,6 +256,11 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
       settings.game_directory = chosen;
       directory.textContent = chosen;
     };
+    const phrase = async () => {
+      await showPhrase(engine, player);
+      // The player can be removed there, and then a new one is needed first.
+      if ((await engine.player()).state !== "ready") finish(true);
+    };
     const form = el(
       "form",
       {},
@@ -218,7 +278,7 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
             el("button", { type: "button", onclick: choose }, t("settings.choose")),
           ),
         ),
-      player.exists &&
+      player.state === "ready" &&
         el(
           "div",
           { class: "field" },
@@ -226,7 +286,7 @@ export function showSettings(engine: Engine, look: Look, player: Player): Promis
           el(
             "div",
             { class: "row" },
-            el("button", { type: "button", onclick: () => void showPhrase(engine) }, t("phrase.show")),
+            el("button", { type: "button", onclick: () => void phrase() }, t("phrase.show")),
           ),
         ),
       el(

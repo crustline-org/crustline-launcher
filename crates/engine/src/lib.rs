@@ -11,11 +11,13 @@ mod play;
 mod problem;
 mod protection;
 mod servers;
+mod service;
 mod settings;
 mod text;
 
-pub use engine::{Engine, Player};
+pub use engine::{Engine, Player, PlayerState};
 pub use play::Stage;
 pub use problem::{Code, Problem};
 pub use servers::{Fit, List, Server};
+pub use service::{Service, Wanted, Window};
 pub use settings::Settings;

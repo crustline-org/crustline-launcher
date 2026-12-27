@@ -2,6 +2,9 @@
 // `npm run dev:page`, then http://localhost:1420/?player
 //
 //   ?player        somebody has played before
+//   ?service       the Crustline service holds the player, as on Windows
+//   ?service=move  the launcher holds a player that has to move there
+//   ?nochip        the computer has no TPM 2.0 chip
 //   ?theme=blue    another theme, or light
 //   ?nogame        the folder of the game is not known
 //   ?state=empty   no server is online
@@ -57,7 +60,9 @@ const SERVERS = [
 export function demo(options: URLSearchParams): Engine {
   const state = options.get("state");
   const player: Player = {
-    exists: options.has("player"),
+    state: options.get("service") === "move" ? "unmoved" : options.has("player") ? "ready" : "missing",
+    in_service: options.has("service"),
+    has_chip: !options.has("nochip"),
     settings: {
       nickname: options.has("player") ? "Alex_Rivers" : "",
       language: options.get("language"),
@@ -89,14 +94,18 @@ export function demo(options: URLSearchParams): Engine {
       };
     },
     player: () => after(player, 0),
+    openWords: async () => {
+      await after(null, 2500);
+      player.state = "ready";
+    },
     createPlayer: async () => {
       await after(null);
-      player.exists = true;
+      player.state = "ready";
     },
     restorePlayer: async (phrase) => {
       await after(null);
       if (phrase.trim().split(/\s+/).length !== 24) throw { code: "wrong_phrase", detail: "" } satisfies Problem;
-      player.exists = true;
+      player.state = "ready";
       player.settings.phrase_saved = true;
     },
     phrase: () => after(PHRASE),
