@@ -2,12 +2,15 @@
 //
 // Usage: npm run build -- [options of `tauri build`]
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const brand = JSON.parse(readFileSync(join(root, "brand", "brand.json"), "utf8"));
+const options = process.argv.slice(2);
+const target = options.includes("--target") ? options[options.indexOf("--target") + 1] : null;
+const isForWindows = target ? target.includes("windows") : process.platform === "win32";
 const tauri = join(root, "node_modules", "@tauri-apps", "cli", "tauri.js");
 
 function run(...args) {
@@ -23,10 +26,10 @@ function run(...args) {
 function service() {
   const manifest = readFileSync(join(root, "Cargo.toml"), "utf8");
   const [, url, revision] = /^crustline-chip = \{ git = "(.*)", rev = "(\w+)" \}/m.exec(manifest);
-  const target = join(root, "target", "service");
+  const place = join(root, "target", "service");
   const { status, error } = spawnSync(
     "cargo",
-    ["install", "--locked", "--force", "--git", url, "--rev", revision, "--root", target, "crustline-chip"],
+    ["install", "--locked", "--force", "--git", url, "--rev", revision, "--root", place, "crustline-chip", ...(target ? ["--target", target] : [])],
     // Players may lack the C runtime.
     { cwd: root, stdio: "inherit", env: { ...process.env, RUSTFLAGS: "-C target-feature=+crt-static" } },
   );
@@ -40,9 +43,23 @@ function service() {
 const icon = ["icon.svg", "icon.png"].map((name) => join(root, "brand", name)).find(existsSync);
 if (icon) run("icon", icon, "--output", join(root, "src-tauri", "icons"));
 
+/** Everything in the folder `extra` is installed beside the launcher, such as a starter. */
+function extra() {
+  const folder = join(root, "extra");
+  if (!existsSync(folder)) return {};
+  const entries = readdirSync(folder, { withFileTypes: true });
+  return Object.fromEntries(
+    entries.map((entry) => {
+      const name = entry.isDirectory() ? `${entry.name}/` : entry.name;
+      return [`../extra/${name}`, name];
+    }),
+  );
+}
+
+const resources = { ...extra(), ...(isForWindows && { [service()]: "crustline-chip.exe" }) };
 const config = {
   productName: brand.name,
   identifier: brand.id,
-  ...(process.platform === "win32" && { bundle: { resources: { [service()]: "crustline-chip.exe" } } }),
+  bundle: { resources },
 };
-run("build", "--config", JSON.stringify(config), ...process.argv.slice(2));
+run("build", "--config", JSON.stringify(config), ...options);

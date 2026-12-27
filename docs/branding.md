@@ -143,6 +143,8 @@ A starter is a program of yours that starts the layer, shows the servers inside 
 }
 ```
 
+Put your starter with everything it needs into a folder `extra` at the top of this repository, here as `extra/starter/my-starter.exe`. `npm run build` packs the contents of `extra` into the installer, beside the launcher. Git ignores the folder.
+
 `clients` are the modules that connect the game with servers. The player brings them, and the launcher finds them on the disks. It uses the copy that the player has chosen, then the one in its own folder, then the newest one. With several modules, the list shows the servers of all of them, and only the module of the chosen server goes into the game.
 
 | Field | Meaning |
