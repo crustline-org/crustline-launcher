@@ -3,12 +3,13 @@
 //! standard output how it goes, one line each; `docs/branding.md` describes it.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Context;
+use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader, Split};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::task::JoinHandle;
@@ -31,6 +32,9 @@ pub struct Wish<'a> {
     pub server: Option<&'a str>,
     /// The module that goes into the game, and its file.
     pub client: Option<(&'a Client, &'a Path)>,
+    /// The other modules of the brand, with their files if they are there. The
+    /// player can move to their servers from inside the game.
+    pub others: Vec<(&'a Client, Option<PathBuf>)>,
 }
 
 /// The game and what runs it.
@@ -73,17 +77,16 @@ pub fn command(
         option("--join", server.into());
     }
     if let Some((client, file)) = wish.client {
-        command.args(filled(client, file));
-        match target.modules_variable {
-            Some(variable) if client.is_loaded_by_starter => {
-                command.args(["--mods-variable", variable]);
-            }
-            Some(variable) => {
-                command.env(variable, client.modules_folder(file));
-            }
-            None if client.is_loaded_by_starter => {}
-            None => return Err(Problem::new(Code::LayerUnfit, &client.name)),
+        let way = Way::new(client, file, target.modules_variable);
+        let way = way.ok_or_else(|| Problem::new(Code::LayerUnfit, &client.name))?;
+        command.args(way.arguments).envs(way.environment);
+        if !wish.others.is_empty() {
+            command.arg("--name").arg(&client.name);
         }
+    }
+    for (client, file) in &wish.others {
+        let also = also(client, file.as_deref(), target.modules_variable);
+        command.arg("--also").arg(also);
     }
     command.args(&starter.arguments).args(["--report", "--"]);
     let layer = target.layer;
@@ -100,6 +103,55 @@ pub fn command(
         command.creation_flags(CREATE_NO_WINDOW);
     }
     Ok(command)
+}
+
+/// How a module gets into the game.
+struct Way {
+    arguments: Vec<OsString>,
+    environment: Option<(String, PathBuf)>,
+}
+
+impl Way {
+    /// `None` if the layer cannot load it.
+    fn new(client: &Client, file: &Path, modules_variable: Option<&str>) -> Option<Self> {
+        let mut arguments: Vec<_> = filled(client, file).collect();
+        let mut environment = None;
+        match modules_variable {
+            Some(variable) if client.is_loaded_by_starter => {
+                arguments.extend(["--mods-variable".into(), variable.into()]);
+            }
+            Some(variable) => environment = Some((variable.into(), client.modules_folder(file))),
+            None if client.is_loaded_by_starter => {}
+            None => return None,
+        }
+        Some(Self {
+            arguments,
+            environment,
+        })
+    }
+
+    /// `None` if a path is not text, because JSON cannot hold it.
+    fn to_json(&self) -> Option<(Value, Value)> {
+        let arguments = self.arguments.iter().map(|text| text.to_str());
+        let arguments: Option<Vec<_>> = arguments.collect();
+        let mut environment = Map::new();
+        if let Some((name, folder)) = &self.environment {
+            environment.insert(name.clone(), folder.to_str()?.into());
+        }
+        Some((arguments?.into(), environment.into()))
+    }
+}
+
+/// One line about a module to which the starter can change. Without
+/// `arguments`, its servers are only shown.
+fn also(client: &Client, file: Option<&Path>, modules_variable: Option<&str>) -> String {
+    let way = file.and_then(|file| Way::new(client, file, modules_variable)?.to_json());
+    let mut also = json!({ "name": client.name, "game": client.game });
+    if let Some((arguments, environment)) = way {
+        also["arguments"] = arguments;
+        also["environment"] = environment;
+    }
+    also.to_string()
 }
 
 fn filled<'a>(client: &'a Client, file: &'a Path) -> impl Iterator<Item = OsString> + 'a {

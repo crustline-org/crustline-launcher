@@ -684,10 +684,17 @@ impl Engine {
             file.ok_or_else(|| Problem::new(Code::ClientMissing, &client.name))
         });
         let file = file.transpose()?;
+        let others = self.brand.game.start.clients().iter();
+        let others = others.filter(|other| client.is_some_and(|client| client.name != other.name));
+        let others = others.map(|other| {
+            let file = self.client_files(other, &settings).into_iter().next();
+            (other, file)
+        });
         let wish = Wish {
             nickname,
             server,
             client: client.zip(file.as_deref()),
+            others: others.collect(),
         };
         let ready = play::prepare(&self.brand, &places, &wish)?;
         let prepared = match ready {

@@ -201,9 +201,24 @@ async fn each_module_goes_into_the_game_in_its_own_way() {
     let seen = fs::read_to_string(computer.path("starter/start.sh.seen")).unwrap();
     let folder = computer.path("disk/Two 1.0");
     assert!(seen.contains("--game\norg.example.two\n"));
-    assert!(seen.contains(&format!("--two\n{folder}\n--extra")));
-    assert!(!seen.contains("--mods-variable") && !seen.contains("--client"));
+    assert!(seen.contains(&format!("--two\n{folder}\n--name\nTwo\n--also\n")));
+    assert!(!seen.contains("\n--mods-variable\n") && !seen.contains("\n--client\n"));
+    let client = computer.path("client/client.dll");
+    let one = json!({
+        "name": "One", "game": "org.example.one", "environment": {},
+        "arguments": ["--client", client, "--mods-variable", "LAYER_MODULES"],
+    });
+    assert_eq!(also(&seen), one);
     assert!(seen.ends_with(&format!("{folder}/mods\n")));
+
+    play(&engine, "One").await.unwrap();
+    let seen = fs::read_to_string(computer.path("starter/start.sh.seen")).unwrap();
+    let two = json!({
+        "name": "Two", "game": "org.example.two", "arguments": ["--two", folder],
+        "environment": { "LAYER_MODULES": format!("{folder}/mods") },
+    });
+    assert_eq!(also(&seen), two);
+    assert!(seen.find("--also") < seen.find("--report"));
 
     // Nobody knows which module a server needs that is not in the list.
     let unknown = engine.play(Some(SERVER), None, false, |_| {}).await;
@@ -215,8 +230,17 @@ async fn each_module_goes_into_the_game_in_its_own_way() {
     computer.write("brand/brand.json", &brand.to_string());
     let engine = computer.reopen();
     play(&engine, "One").await.unwrap();
+    let seen = fs::read_to_string(computer.path("starter/start.sh.seen")).unwrap();
+    let shown = json!({ "name": "Two", "game": "org.example.two" });
+    assert_eq!(also(&seen), shown);
     assert_eq!(
         play(&engine, "Two").await.unwrap_err().code,
         Code::LayerUnfit
     );
+}
+
+/// What the starter heard about the other module.
+fn also(seen: &str) -> Value {
+    let mut lines = seen.lines().skip_while(|line| *line != "--also");
+    serde_json::from_str(lines.nth(1).unwrap()).unwrap()
 }

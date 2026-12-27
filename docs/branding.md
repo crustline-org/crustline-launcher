@@ -168,6 +168,10 @@ The starter gets these arguments, then your own, then `--report --` and the comm
 | `--join` | ServerID, if the player has chosen a server in the launcher |
 | The `arguments` of the module | See above |
 | `--mods-variable` | The `modules_variable` of the layer, if it has one and the starter loads the module |
+| `--name` | The `name` of the module. Only if there are several |
+| `--also` | One for each other module: its `name` and `game` as JSON in one line, with the `arguments` and the `environment` that it needs instead of those of the first one. Both are missing if the module is not on the computer or the layer cannot load it |
+
+With `--also`, the starter can show the servers of all modules and start the game again with another module when the player moves.
 
 It writes one line to its standard output for each step: `finding`, `signing-in`, `starting` and `running`. If something is wrong, it writes `problem`, one of `no-chip`, `no-player`, `not-found`, `refused`, `not-ready` (the owner has not finished setting up the server), `incomplete` (something for joining is missing) and `unreachable`, and a text for the player, and ends with a code other than 0. The starter runs until the player leaves the game.
 
