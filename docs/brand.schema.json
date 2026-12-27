@@ -134,6 +134,30 @@
                       "with": { "type": "string", "description": "A file that must be there too." },
                       "arguments": { "type": "array", "items": { "type": "string" } },
                       "environment": { "$ref": "#/$defs/environment" },
+                      "folders": { "$ref": "#/$defs/environment", "description": "Variables that name folders of the layer, set only if the folder is there." },
+                      "choices": {
+                        "type": "object",
+                        "description": "What the player has chosen in the layer's own launcher. The argument {choices} stands for the arguments that follow from it.",
+                        "required": ["file", "values"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "file": { "type": "string", "description": "JSON file in %APPDATA%." },
+                          "values": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": ["field"],
+                              "additionalProperties": false,
+                              "properties": {
+                                "field": { "type": "string", "description": "Such as launch.resolution." },
+                                "argument": { "type": "string" },
+                                "variable": { "type": "string" },
+                                "usual": { "type": "string", "description": "Without a choice. {screen} is the size of the screen, at most 1920x1200." }
+                              }
+                            }
+                          }
+                        }
+                      },
                       "modules_variable": { "type": "string", "description": "Variable that names the folder with modules, if the layer loads them itself." }
                     }
                   }

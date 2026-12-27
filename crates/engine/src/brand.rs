@@ -290,8 +290,19 @@ impl Brand {
                 }
                 check_variables(environment.keys())?;
                 for layer in layers {
+                    let choices = layer.choices.as_ref();
+                    let values = choices.map_or(&[][..], |choices| &choices.values);
                     files.extend([&layer.program].into_iter().chain(&layer.with));
-                    check_variables(layer.environment.keys().chain(&layer.modules_variable))?;
+                    files.extend(layer.folders.values());
+                    files.extend(choices.map(|choices| &choices.file));
+                    check_variables(
+                        layer
+                            .environment
+                            .keys()
+                            .chain(&layer.modules_variable)
+                            .chain(layer.folders.keys())
+                            .chain(values.iter().filter_map(|value| value.variable.as_ref())),
+                    )?;
                     ensure!(
                         !layer.unpacked || layer.program.components().count() > 1,
                         "the program of the layer {:?} names no folder",

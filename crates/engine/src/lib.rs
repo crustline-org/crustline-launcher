@@ -4,6 +4,7 @@
 //! launcher with another interface can use this library in the same way.
 
 pub mod brand;
+mod choices;
 mod engine;
 mod game;
 mod history;

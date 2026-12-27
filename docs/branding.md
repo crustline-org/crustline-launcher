@@ -116,6 +116,8 @@ For each layer:
 | `unpacked` | `true` if it has no installer. `Example` then also finds a folder `Example-1.2` in the downloads and beside the game |
 | `with` | A second file that must be there, if different layers use the same names |
 | `note` | A few words beside the name, such as the graphics cards it is for |
+| `folders` | Variables with folders of the layer, such as `{ "EXAMPLE_DLSS": "dlss" }`. They are set only if the folder is there |
+| `choices` | What the player has chosen in the layer's own launcher, so that the game looks the same from here. `file` is a JSON file in `%APPDATA%`. Each of the `values` has a `field`, such as `launch.resolution`, an `argument` or a `variable` for the layer, and what is `usual` without a choice. `{screen}` is the size of the screen, at most 1920x1200. Put `{choices}` where the arguments belong |
 | `modules_variable` | The variable with the folder of modules, if the layer loads them itself. Otherwise the launcher loads your library before the layer runs, which works only on Windows |
 
 `{game}` is the path of the game, and `{home}` the folder of the layer. The launcher downloads neither games nor layers.

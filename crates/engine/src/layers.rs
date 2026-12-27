@@ -9,9 +9,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::choices::{Choices, Chosen};
 use crate::game::join;
 
 pub type Environment = BTreeMap<String, String>;
+
+/// Stands among the arguments for those that follow from the choices.
+const CHOICES: &str = "{choices}";
 
 /// A layer that players may have, as the owner describes it in `brand.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -35,6 +39,12 @@ pub struct Preset {
     pub arguments: Vec<String>,
     #[serde(default)]
     pub environment: Environment,
+    /// Like `environment`, but only for folders in `{home}` that are there.
+    #[serde(default)]
+    pub folders: BTreeMap<String, PathBuf>,
+    /// What the player has chosen in the launcher of the layer.
+    #[serde(default)]
+    pub choices: Option<Choices>,
     /// The variable that names a folder with modules. With it, the layer loads
     /// the module of the server owner itself. Otherwise the launcher does.
     #[serde(default)]
@@ -98,18 +108,36 @@ impl Layer {
     pub fn arguments(&self, usual: &[String], game: &Path) -> Vec<OsString> {
         let preset = self.preset.as_ref();
         let arguments = preset.map_or(usual, |preset| &preset.arguments);
-        let fill = |text: &String| self.fill(text, game);
-        arguments.iter().map(fill).collect()
+        let mut filled = Vec::new();
+        for text in arguments {
+            if text == CHOICES {
+                filled.extend(self.chosen().arguments);
+            } else {
+                filled.push(self.fill(text, game));
+            }
+        }
+        filled
     }
 
     /// `more` is what the module of the owner needs.
     pub fn environment(&self, more: &Environment, game: &Path) -> Vec<(String, OsString)> {
         let preset = self.preset.iter();
+        let folders = preset.clone().flat_map(|preset| &preset.folders);
+        let folders = folders.map(|(name, folder)| (name.clone(), join(&self.home, folder)));
+        let folders = folders.filter(|(_, folder)| folder.is_dir());
         let variables = preset.flat_map(|preset| &preset.environment);
         variables
             .chain(more)
             .map(|(name, value)| (name.clone(), self.fill(value, game)))
+            .chain(folders.map(|(name, folder)| (name, folder.into())))
+            .chain(self.chosen().variables)
             .collect()
+    }
+
+    fn chosen(&self) -> Chosen {
+        let preset = self.preset.as_ref();
+        let choices = preset.and_then(|preset| preset.choices.as_ref());
+        choices.map(Choices::of_this_computer).unwrap_or_default()
     }
 
     pub fn modules_variable(&self) -> Option<&str> {
@@ -314,6 +342,10 @@ mod tests {
                 .map(Into::into)
                 .into(),
             environment: BTreeMap::from([("LAYER_DATA".into(), "{home}/data".into())]),
+            folders: ["dlss", "missing"]
+                .map(|name| (name.to_uppercase(), name.into()))
+                .into(),
+            choices: None,
             modules_variable: None,
         }
     }
@@ -362,6 +394,7 @@ mod tests {
     fn paths_are_put_into_arguments_whole() {
         let folder = tempfile::tempdir().unwrap();
         let program = file(folder.path(), "One/one.exe");
+        file(folder.path(), "One/dlss/file");
         let layer = Layer::at(&program, &[preset("One/one.exe", false, None)]);
         let home = folder.path().join("One");
         let game = Path::new("My {home} games/a \"b\".exe");
@@ -376,7 +409,10 @@ mod tests {
         let data: OsString = format!("{}/data", home.display()).into();
         assert_eq!(
             layer.environment(&Environment::new(), game),
-            [("LAYER_DATA".into(), data)]
+            [
+                ("LAYER_DATA".into(), data),
+                ("DLSS".into(), home.join("dlss").into())
+            ]
         );
     }
 }

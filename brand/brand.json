@@ -33,8 +33,19 @@
           "name": "VODKA",
           "note": "NVIDIA",
           "program": "VODKA/vodka.exe",
-          "arguments": ["run", "{game}", "--console", "series-x", "--execute"],
+          "arguments": ["run", "{game}", "{choices}", "--execute"],
           "environment": { "LARP_NO_MODS": "0" },
+          "folders": { "LARP_DLSS_PATH": "dlss" },
+          "choices": {
+            "file": "app.skuza.vodka/launcher-config.json",
+            "values": [
+              { "field": "launch.console", "argument": "--console", "usual": "series-s" },
+              { "field": "launch.resolution", "variable": "LARP_RESOLUTION", "usual": "{screen}" },
+              { "field": "launch.dlssPreset", "variable": "LARP_DLSS_PRESET" },
+              { "field": "launch.streamBudget", "argument": "--stream-budget" },
+              { "field": "launch.cardBudget", "argument": "--card-budget" }
+            ]
+          },
           "modules_variable": "LARP_MODS_DIR"
         },
         {
