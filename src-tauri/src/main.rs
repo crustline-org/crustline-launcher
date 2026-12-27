@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use crustline_launcher_engine::brand::Look;
-use crustline_launcher_engine::{Code, Engine, Layer, List, Player, Problem, Settings, Stage};
+use crustline_launcher_engine::{Code, Engine, List, Player, Problem, Settings, Stage};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -69,15 +69,10 @@ async fn change_settings(launcher: State<'_, Launcher>, settings: Settings) -> R
     launcher.engine()?.change_settings(&settings).await
 }
 
-/// Looks for the game on the disks of this computer.
+/// The folder of the game, if it is known.
 #[tauri::command]
-async fn find_game(launcher: State<'_, Launcher>, again: bool) -> Result<Option<PathBuf>> {
-    launcher.engine()?.find_game(again).await
-}
-
-#[tauri::command]
-async fn layers(launcher: State<'_, Launcher>, again: bool) -> Result<Vec<Layer>> {
-    launcher.engine()?.layers(again).await
+async fn game_directory(launcher: State<'_, Launcher>) -> Result<Option<PathBuf>> {
+    launcher.engine()?.game_directory().await
 }
 
 #[tauri::command]
@@ -124,15 +119,6 @@ async fn choose_directory(app: AppHandle) -> Option<PathBuf> {
     chosen.into_path().ok()
 }
 
-/// Lets the player choose the program of a compatibility layer.
-#[tauri::command]
-async fn choose_program(app: AppHandle) -> Option<PathBuf> {
-    let dialog = app.dialog().file();
-    #[cfg(windows)]
-    let dialog = dialog.add_filter("Program", &["exe"]);
-    dialog.blocking_pick_file()?.into_path().ok()
-}
-
 /// Opens a link of the brand in the browser. The page names it by its number
 /// and cannot open anything else.
 #[tauri::command]
@@ -169,14 +155,12 @@ fn main() {
             restore_player,
             phrase,
             change_settings,
-            find_game,
-            layers,
+            game_directory,
             servers,
             set_favourite,
             ping,
             play,
             choose_directory,
-            choose_program,
             open_link
         ])
         .run(tauri::generate_context!())

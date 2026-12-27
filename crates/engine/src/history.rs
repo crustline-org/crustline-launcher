@@ -1,9 +1,9 @@
-//! What the launcher remembers by itself: favourites, visits, bans and the game. Contains no
-//! secret, and is lost without harm.
+//! What the launcher remembers by itself: favourites, visits and bans.
+//! Contains no secret, and is lost without harm.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::Result;
 use crustline_net::private_file;
@@ -20,11 +20,6 @@ pub struct History {
     pub favourites: BTreeSet<String>,
     pub played: BTreeMap<String, u64>,
     pub bans: BTreeMap<String, Ban>,
-    /// Where the game was found. The player may have chosen another folder in
-    /// the settings.
-    pub game: Option<PathBuf>,
-    /// Programs of layers that were found outside the usual folders.
-    pub layers: Vec<PathBuf>,
 }
 
 /// The last answer of a server to a banned player. Only the next visit shows

@@ -75,49 +75,8 @@ Set `theme` to `dark`, `blue` or `light`. Then change single colours, for exampl
 
 | Field | Meaning |
 |---|---|
-| `directory` | Folder of the game, beside the launcher. Without it, the launcher looks for the game on the disks of the player |
+| `directory` | Folder of the game, beside the launcher. Without it, the player chooses the folder in the settings |
 | `setup` | File in the folder `brand` that [says which servers fit](https://github.com/crustline-org/crustline-core/blob/main/docs/sdk.md#say-which-games-fit). With it, players do not end up on servers where they cannot play |
-
-**A game in a compatibility layer.** Some games run only with a program that stands between them and the computer. The player installs that program and the game. The launcher finds the layer, passes it the game and loads your library.
-
-```json
-"game": {
-  "id": "org.example.game",
-  "start": {
-    "kind": "layer",
-    "program": "title.exe",
-    "module": "module/my-library.dll",
-    "layers": [
-      {
-        "name": "Example Layer",
-        "program": "Example/bin/example.exe",
-        "arguments": ["run", "{game}"],
-        "environment": { "EXAMPLE_DATA": "{home}/data" }
-      }
-    ]
-  }
-}
-```
-
-| Field | Meaning |
-|---|---|
-| `program` | The file by which the launcher finds the game on the disks of the player |
-| `module` | Your library, beside the launcher. Without it, the game has to contain the library already |
-| `environment` | Variables that your library reads |
-| `arguments` | For a layer that the player adds and you do not list. `["run", "{game}"]` if you leave it out |
-| `layers` | What to look for, the best one first. Players can choose another one or add their own in the settings |
-
-For each layer:
-
-| Field | Meaning |
-|---|---|
-| `program` | Where it is in the usual folders for programs |
-| `unpacked` | `true` if it has no installer. `Example` then also finds a folder `Example-1.2` in the downloads and beside the game |
-| `with` | A second file that must be there, if different layers use the same names |
-| `note` | A few words beside the name, such as the graphics cards it is for |
-| `modules_variable` | The variable with the folder of modules, if the layer loads them itself. Otherwise the launcher loads your library before the layer runs, which works only on Windows |
-
-`{game}` is the path of the game, and `{home}` the folder of the layer. The launcher downloads neither games nor layers.
 
 ## Change more than the brand
 
